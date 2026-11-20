@@ -294,6 +294,7 @@ var _memo_lock := Mutex.new()
 var player: CharacterBody3D
 var hud := Label.new()  # top left: zones, season, hour, settings, weather; shown from the pause menu
 var menu := preload("res://menu.gd").new()
+var touch := preload("res://touch.gd").new()
 var place := Label.new()  # top centre: the village or landmark the player is at (_update_place)
 var _place_at := Vector3.INF  # where _update_place last looked
 var fps := Label.new()  # bottom right: frames per second (engine's 1 s average) and visible polygons
@@ -446,6 +447,8 @@ func _ready() -> void:
 	add_child(layer)
 	menu.world = self
 	add_child(menu)  # Escape: pause menu (keys, licences, overlay); after the hud: loads its visibility
+	touch.world = self
+	add_child(touch)  # d-pad, jump and menu buttons, shown when the screen is touched
 	var top := CanvasLayer.new()
 	top.layer = 100
 	veil.color = ProjectSettings.get_setting("application/boot_splash/bg_color")

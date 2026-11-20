@@ -48,6 +48,8 @@ Touches par défaut. Elles se changent dans le menu pause (Échap), qui les gard
 | L | Licences |
 | Échap | Menu pause : reprendre, configuration des touches, licences, afficher ou masquer l'overlay d'infos (zones, saison, heure, objets, portée, météo). Le jeu est en pause tant qu'il est ouvert |
 
+Sur écran tactile, toucher l'écran fait apparaître une croix directionnelle à gauche, un bouton de saut à droite et un bouton menu en haut à droite. Ils disparaissent quelques secondes après le dernier toucher.
+
 ## Lancer le jeu
 
 Il faut [Godot 4.7](https://godotengine.org).
@@ -148,6 +150,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `map.gd` | Carte |
 | `menu.gd` | Menu pause, configuration des touches, réglages sauvegardés |
 | `credits.gd` | Écran des licences |
+| `touch.gd` | Commandes tactiles |
 | `tools/` | Scripts de génération des modèles et des sons |
 | `tests/` | Tests |
 | `assets/` | Modèles, sons et palette générés |
