@@ -36,7 +36,7 @@ Touches par défaut. Elles se changent dans le menu pause (Échap), qui les gard
 | ZQSD / WASD | Se déplacer (touches physiques, donc ZQSD sur un clavier AZERTY) |
 | Maj | Courir |
 | Espace | Sauter. En l'air : battre des ailes, jusqu'à 3 fois. Dans l'eau : remonter |
-| Clic gauche maintenu en l'air | Planer. Commandes inversées comme un manche d'avion : souris vers le bas, cabrer (on remonte en perdant de la vitesse, jusqu'au décrochage) ; vers le haut, piquer (on accélère en perdant de l'altitude) |
+| (automatique) | En chute, dès qu'on ne bat plus des ailes, on plane. Commandes inversées comme un manche d'avion : souris vers le bas, cabrer (on remonte en perdant de la vitesse, jusqu'au décrochage) ; vers le haut, piquer (on accélère en perdant de l'altitude) |
 | Souris | Regarder autour de soi |
 | C | Changer de vue : première personne, troisième personne, isométrique |
 | M | Carte |
@@ -101,8 +101,10 @@ Chaque test est un script autonome qui affiche une ligne `… OK` en cas de succ
 3. Ou les lancer tous :
 
    ```bash
-   for t in tests/test_*.gd; do godot --headless --path . -s "$t"; done
+   tools/run_tests.sh
    ```
+
+   Le script signale chaque test en échec (un `assert` raté bloque Godot au lieu de le quitter, d'où un délai maximal par test). La CI GitHub Actions (`.github/workflows/tests.yml`) le lance à chaque push et pull request.
 
 ## Générer les assets
 
