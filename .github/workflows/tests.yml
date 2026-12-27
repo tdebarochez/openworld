@@ -44,3 +44,7 @@ jobs:
 
       - name: Run the tests
         run: GODOT=~/godot/godot tools/run_tests.sh
+
+      - name: Check the weight of the web build
+        if: success() || failure()
+        run: GODOT=~/godot/godot tools/web_budget.sh
