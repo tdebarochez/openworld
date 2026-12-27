@@ -14,7 +14,7 @@ size=${SIZE:-2560x1440}
 tmp=$(mktemp -d)
 pids=()
 cleanup() {
-	for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+	for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null && wait "$p" 2>/dev/null || true; done
 	sleep 1  # Chrome still writes its profile while it quits
 	rm -rf "$tmp"
 }

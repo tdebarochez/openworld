@@ -5,7 +5,9 @@ extends Node
 ## The budgets hold for an M1 Pro at 2560x1440 and are also in README.md.
 
 const TOTAL := 25.0  # ms, every option off: 40 frames per second
-const BUDGET := {}  # ms added by each option of gfx.gd
+const BUDGET := {  # ms added by each option of gfx.gd
+	"planar": 10.0, "clouds": 8.0, "ssao": 1.5, "photo": 1.5, "shadows": 1.5}
+const OTHER_OPTION := 0.5  # ms, for each option not listed above
 const ROUNDS := 5  # off / on pairs per option; the median is kept
 const SETTLE := 12  # frames dropped after a change (shaders compile, the graphics card catches up)
 const WINDOW := 250.0  # ms timed at least, and FRAMES frames
@@ -89,10 +91,15 @@ func _measure() -> Dictionary:
 			added.append(await _frame_ms() - off[-1])
 		res[o[0]] = _median(added)
 	res.off = _median(off)
-	_set_all(w.gfx.default)
-	res.default = await _frame_ms()
-	_set_all(func(_o): return true)
-	res.all = await _frame_ms()
+	var defaults := []
+	var all := []
+	for i in ROUNDS:
+		_set_all(w.gfx.default)
+		defaults.append(await _frame_ms())
+		_set_all(func(_o): return true)
+		all.append(await _frame_ms())
+	res.default = _median(defaults)
+	res.all = _median(all)
 	return res
 
 
@@ -122,6 +129,7 @@ func _run() -> void:
 		print("%-22s %6.2f ms %6.2f ms" % [k, a[k], b[k]])
 	print("")
 	_line("no option", maxf(a.off, b.off), TOTAL)
-	for k in BUDGET:
-		_line(k, maxf(a[k], b[k]), BUDGET[k])
+	for o in w.gfx.OPTIONS:
+		if w.gfx.available(o):
+			_line(o[0], maxf(a[o[0]], b[o[0]]), BUDGET.get(o[0], OTHER_OPTION))
 	print("DONE: %s" % ("OVER BUDGET" if failed else "OK"))

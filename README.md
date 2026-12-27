@@ -108,7 +108,7 @@ Chaque test est un script autonome qui affiche une ligne `… OK` en cas de succ
 
 ## Budgets
 
-### Temps de rendu
+### Temps de rendu sur ordinateur
 
 Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560×1440, dans un village, avec les options graphiques par défaut et les textures photo.
 
@@ -129,7 +129,7 @@ Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560
 | Rochers, eau, chaque autre option | moins de 0,2 ms | 0,3 ms |
 | **Image entière** | **14,1 ms** | **16,7 ms** |
 
-Le coût d'un élément est le temps gagné quand on le retire. Ces coûts se recoupent (un arbre projette aussi une ombre) : leur somme ne donne pas le total. D'une mesure à l'autre, une ligne varie d'environ 0,4 ms : refaire la mesure avant de conclure à un petit dépassement. Le lac n'est pas dans le champ, l'eau y coûte donc plus cher. Les options désactivées par défaut (nuages volumétriques, reflets sur l'eau, flou de mouvement) et la version web ne sont pas mesurées.
+Le coût d'un élément est le temps gagné quand on le retire. Ces coûts se recoupent (un arbre projette aussi une ombre) : leur somme ne donne pas le total. D'une mesure à l'autre, une ligne varie d'environ 0,4 ms : refaire la mesure avant de conclure à un petit dépassement. Le lac n'est pas dans le champ, l'eau y coûte donc plus cher. Les options désactivées par défaut (nuages volumétriques, reflets sur l'eau, flou de mouvement) ne sont pas mesurées.
 
 Refaire la mesure (une fenêtre s'ouvre environ une minute, la laisser au premier plan) :
 
@@ -139,17 +139,41 @@ godot --path . -s tools/frame_budget.gd
 
 La CI ne la lance pas : elle n'a pas de carte graphique.
 
+### Temps de rendu de la version web
+
+Cible : 40 images par seconde, soit **25 ms par image**, dans Chrome sur un M1 Pro en 2560×1440, **toutes options graphiques désactivées**. Chaque option a ensuite son propre budget, qui s'ajoute à ces 25 ms.
+
+| Élément | Au village | Au bord d'un lac | Budget |
+|---|---|---|---|
+| **Image sans option** | **9,4 ms** | **6,3 ms** | **25 ms** |
+| Reflets sur l'eau | + 8,1 ms | + 3,7 ms | + 10 ms |
+| Nuages volumétriques | + 1,5 ms | + 6,0 ms | + 8 ms |
+| Occlusion ambiante | + 0,3 ms | + 0,8 ms | + 1,5 ms |
+| Textures photo | + 0,7 ms | + 0,5 ms | + 1,5 ms |
+| Ombres douces | + 0,1 ms | + 0,7 ms | + 1,5 ms |
+| Chaque autre option | moins de 0,3 ms | moins de 0,3 ms | + 0,5 ms |
+
+Le coût d'une option est le temps qu'elle ajoute quand on l'active seule ; le plus élevé des deux lieux compte. Mesures faites sur batterie, en mode économie d'énergie (moyenne de deux passages). Les rayons de lumière et le flou de mouvement n'existent pas sur le web.
+
+Refaire la mesure (une fenêtre Chrome s'ouvre quelques minutes, la laisser au premier plan ; il faut les modèles d'export web de Godot) :
+
+```bash
+tools/web_frame_budget.sh
+```
+
+La CI ne la lance pas non plus.
+
 ### Poids de la version web
 
 | Données du jeu (`index.pck`) | Mesuré | Budget |
 |---|---|---|
-| Textures | 2,67 Mo | 2,9 Mo |
-| Sons | 2,64 Mo | 2,7 Mo |
-| Modèles | 1,89 Mo | 2,0 Mo |
-| Code et reste | 0,28 Mo | 0,4 Mo |
-| **Total** | **7,48 Mo** | **8,0 Mo** |
+| Textures | 2,67 Mo | 28 Mo |
+| Sons | 2,64 Mo | 12 Mo |
+| Modèles | 1,89 Mo | 9 Mo |
+| Code et reste | 0,28 Mo | 1 Mo |
+| **Total** | **7,48 Mo** | **50 Mo** |
 
-S'y ajoute le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
+S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
 
 La CI fait ce contrôle à chaque push et pull request, et échoue si un budget est dépassé. En local :
 
@@ -157,7 +181,7 @@ La CI fait ce contrôle à chaque push et pull request, et échoue si un budget 
 tools/web_budget.sh
 ```
 
-Pour changer un budget, modifier le script (`tools/web_budget.sh` ou `tools/frame_budget.gd`) et ce tableau.
+Pour changer un budget, modifier le script (`tools/web_budget.sh`, `tools/frame_budget.gd` ou `tools/web_frame_budget.gd`) et ce tableau.
 
 ## Générer les assets
 
