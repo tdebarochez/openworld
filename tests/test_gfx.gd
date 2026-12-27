@@ -36,6 +36,8 @@ func _run() -> void:
 	var seen := {  # option -> whether its effect shows
 		"waves": func(): return steep.call() > 0.4 and steep.call() < 1.0,  # 1: the surface could loop over itself
 		"clouds": func(): return clouds.get_shader_parameter("march") and clouds.get_shader_parameter("lobes_tex") != null,
+		"photo": func(): return ground.call("photo_on") and bark.albedo_texture == g.Photo.tex("bark") \
+			and w.cat_mat.get_shader_parameter("photo_on"),
 		"noise": func(): return ground.call("noise_on") and bark.albedo_texture != null,
 		"normal": func(): return ground.call("normal_on") and bark.normal_enabled and w.water_mat.normal_enabled,
 		"roughness": func(): return ground.call("roughness_on") and bark.roughness_texture != null,
@@ -57,6 +59,27 @@ func _run() -> void:
 			await process_frame
 			await process_frame
 			assert(seen[o[0]].call() == v, "%s %s: no effect" % [o[0], v])
+
+	# Photos: on every model's materials but the ones left plain on purpose; colours back as they were after.
+	var plain := ["glass", "water", "ember", "hole", "eyes", "nose"]
+	for m2: Mesh in w.species + w.bush_meshes + w.rock_meshes + w.house_meshes + w.cabin_meshes + w.landmark_meshes \
+			+ w.feature_meshes + w.camps.meshes + w.flowers.map(func(f): return f.mesh) \
+			+ w.player.avatar.find_children("", "MeshInstance3D").map(func(mi): return mi.mesh):
+		for i in m2.get_surface_count():
+			var mat := m2.surface_get_material(i)
+			if mat != w.seasons.hidden_mat:
+				var part := mat.resource_name.get_slice("_", mat.resource_name.get_slice_count("_") - 1)
+				var photo = g.Photo.part(mat.resource_name)
+				assert((photo != null) != (part in plain), "no photo for " + mat.resource_name)
+				if photo and photo[0] in g.Photo.BY_UV:
+					assert(m2.surface_get_format(i) & Mesh.ARRAY_FORMAT_TEX_UV, "no UVs to lay the photo by: " + mat.resource_name)
+	var was: Color = leaves.albedo_color
+	g.set_option("photo", true)
+	assert(leaves.albedo_color.r > was.r and leaves.albedo_color.a == was.a)
+	w.seasons.set_season(w.seasons.Season.AUTUMN)
+	w.seasons.set_season(w.seasons.Season.SUMMER)
+	g.set_option("photo", false)
+	assert(leaves.albedo_color == was and not w.cat_mat.get_shader_parameter("photo_on"))
 
 	# Waves: steeper in the rain (foam), still under the winter ice, moving, and the same in the mirror's pass.
 	var calm: float = steep.call()

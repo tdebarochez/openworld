@@ -128,7 +128,19 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
    python3 tools/make_chirps.py
    ```
 
-4. Réimporter ensuite les assets dans Godot :
+4. Régénérer les textures photo, avec ImageMagick, depuis les archives `1K-JPG` d'[ambientCG](https://ambientcg.com) (licence CC0) décompressées, un dossier par texture (leurs noms sont dans le script) :
+
+   ```bash
+   tools/make_photos.sh dossier_des_archives
+   ```
+
+5. Redessiner la texture de plumes, la seule qui ne vienne pas d'une photo (il faut `numpy` et `Pillow`) :
+
+   ```bash
+   python3 tools/make_feathers.py
+   ```
+
+6. Réimporter ensuite les assets dans Godot :
 
    ```bash
    godot --headless --path . --import
@@ -153,6 +165,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `audio.gd` | Musique et sons du joueur |
 | `map.gd` | Carte |
 | `menu.gd` | Menu pause, configuration des touches, options graphiques, réglages sauvegardés |
+| `photo.gd` | Textures photo (option graphique), projetées sur chaque matière et teintées par la palette |
 | `gfx.gd` | Options graphiques : bruit, relief, rugosité, ciel HDR, ombres douces, reflets sur l'eau, lumière dans les feuilles, pollen et lucioles… |
 | `motion_blur.gd` | Flou de mouvement (ordinateur seulement) |
 | `credits.gd` | Écran des licences |

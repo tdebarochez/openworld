@@ -23,6 +23,7 @@ from math import cos, pi, radians, sin, tan
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -95,6 +96,35 @@ def turn(bm, angle, verts=None):
     """Turn `verts` (default: all) by `angle` about the vertical axis through the origin."""
     bmesh.ops.rotate(bm, verts=list(bm.verts) if verts is None else verts, cent=(0, 0, 0),
                      matrix=Matrix.Rotation(angle, 3, "Z"))
+
+
+def grain(bm):
+    """UVs in metres for photo.gd's wood, V along the longest side of each solid (a beam, a plank, a log)."""
+    layer = bm.loops.layers.uv.new("UVMap")
+    todo = set(bm.verts)
+    for start in list(bm.verts):
+        if start not in todo:
+            continue
+        todo.remove(start)
+        solid = [start]
+        for v in solid:  # grows while it runs: everything joined to `start`
+            for e in v.link_edges:
+                o = e.other_vert(v)
+                if o in todo:
+                    todo.remove(o)
+                    solid.append(o)
+        pts = np.array([v.co for v in solid])
+        along = Vector(np.linalg.eigh(np.cov(pts.T))[1][:, 2])
+        along *= -1 if max(along, key=abs) < 0 else 1
+        for f in {f for v in solid for f in v.link_faces}:
+            for way in (along, Z, Vector((1, 0, 0))):  # upright on the solid's ends
+                v = way - f.normal * way.dot(f.normal)
+                if v.length > 0.3:
+                    break
+            v.normalize()
+            u = v.cross(f.normal)
+            for loop in f.loops:
+                loop[layer].uv = (loop.vert.co.dot(u), loop.vert.co.dot(v))
 
 
 class Wall:
@@ -638,6 +668,7 @@ def build(name, fn, palette):
     for f in bm.faces:
         f.smooth = False
     bake_shade(bm, 2.5, strength=0.5, base=0.85)  # reach: under the eaves and balconies
+    grain(bm)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     xs, ys, zs = ([v.co[i] for v in bm.verts] for i in range(3))

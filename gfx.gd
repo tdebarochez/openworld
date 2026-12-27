@@ -2,13 +2,15 @@ extends Node
 ## Graphics options, one switch per effect (menu.gd's "Options graphiques" page, saved with its settings).
 ## `on` holds them; apply() pushes them all to the materials, the environment and the sun, so it can be
 ## called again at any time. What follows the hour, the season or the weather is set in _process.
-## All textures are generated noise, projected in world space: the models have no UVs.
+## The textures are generated noise, projected in world space as the models have no UVs, or photo.gd's.
 
+const Photo := preload("res://photo.gd")
 const Water := preload("res://water.gd")
 # [key, label, default in Forward+, default in Compatibility (web), needs Forward+]
 const OPTIONS := [
 	["waves", "Vagues et écume", true, true, false],
 	["clouds", "Nuages volumétriques", false, false, false],  # doubles the frame time at 2560x1440 (M1 Pro)
+	["photo", "Textures photo", false, false, false],  # replaces the next three where there is a photo
 	["noise", "Bruit procédural", true, true, false],
 	["normal", "Relief des surfaces (normal maps)", true, false, false],
 	["roughness", "Rugosité variable", true, false, false],
@@ -68,7 +70,8 @@ static var compat := RenderingServer.get_current_rendering_method() == "gl_compa
 
 var world  # world.gd
 var on := {}  # option key -> bool
-var surfaces := []  # [StandardMaterial3D, its SURFACES entry, its own roughness]
+var surfaces := []  # [StandardMaterial3D, its SURFACES entry or null, its own roughness and colour, its Photo.PARTS entry or null]
+var photo_mats := []  # [ShaderMaterial made with Photo.CODE, its Photo.PARTS entry]
 var translucent: Array[StandardMaterial3D] = []
 var bumps := _noise(null)  # normal map
 var stains := _noise([0.74, 1.0])  # times the albedo
@@ -125,10 +128,30 @@ func setup() -> void:
 			var mat := m.surface_get_material(i) as StandardMaterial3D
 			if mat:
 				var part := mat.resource_name.get_slice("_", mat.resource_name.get_slice_count("_") - 1)
-				if part in SURFACES:
-					surfaces.append([mat, SURFACES[part], mat.roughness])
+				var photo = Photo.part(mat.resource_name)
+				if part in SURFACES or photo:
+					surfaces.append([mat, SURFACES.get(part), mat.roughness, mat.albedo_color, photo])
 				if part in TRANSLUCENT:
 					translucent.append(mat)
+	# What the scripts build: photos only, no noise.
+	for m: Mesh in world.prop_meshes + [world.lamp_meshes[0], world.life.laundry_mesh, world.life.forge_mesh]:
+		for i in m.get_surface_count():
+			var mat := m.surface_get_material(i) as StandardMaterial3D
+			var photo = Photo.part(mat.resource_name)
+			if photo:
+				surfaces.append([mat, null, mat.roughness, mat.albedo_color, photo])
+	for mat in world.seasons.snowy_mats:
+		add_photo(mat, Photo.PARTS.leaves)
+	for mat in world.seasons.snowy_roofs:
+		add_photo(mat, Photo.PARTS.roof)
+	for m: Mesh in world.life.animal_meshes:
+		for i in m.get_surface_count():
+			add_photo(m.surface_get_material(i), ["fur", 0.8])
+	var sails: Mesh = world.landmark_meshes[-1]
+	for i in sails.get_surface_count():
+		add_photo(sails.surface_get_material(i), Photo.part(sails.surface_get_material(i).resource_name))
+	add_photo(world.cat_mat, ["fur", 0.4])
+	add_photo(world.life.cloth_mat, Photo.PARTS.cloth)
 	world.terrain_mat.set_shader_parameter("bumps", bumps)
 	world.terrain_mat.set_shader_parameter("stains", stains)
 	world.water_mat.normal_texture = bumps
@@ -162,6 +185,12 @@ func setup() -> void:
 	apply()
 
 
+## A shader made with Photo.CODE follows the "photo" option from now on.
+func add_photo(mat: ShaderMaterial, entry: Array) -> void:
+	photo_mats.append([mat, entry])
+	Photo.put(mat, on.get("photo", false), entry)  # before setup(): off
+
+
 func set_option(key: String, value: bool) -> void:
 	on[key] = value
 	apply()
@@ -172,15 +201,26 @@ func apply() -> void:
 		on[o[0]] = on[o[0]] and available(o)
 	for s in surfaces:
 		var mat: StandardMaterial3D = s[0]
-		mat.uv1_triplanar = on.noise or on.normal or on.roughness
-		mat.uv1_world_triplanar = mat.uv1_triplanar
-		mat.uv1_scale = s[1][0]
-		mat.albedo_texture = stains if on.noise else null
-		mat.normal_enabled = on.normal
-		mat.normal_texture = bumps if on.normal else null
-		mat.normal_scale = s[1][1]
-		mat.roughness_texture = polish if on.roughness else null
-		mat.roughness = s[1][2] if on.roughness else s[2]
+		var photo = s[4] if on.photo else null
+		var own: bool = s[1] != null and not photo  # the noise
+		mat.uv1_world_triplanar = own and (on.noise or on.normal or on.roughness)
+		mat.uv1_triplanar = photo and photo[0] not in Photo.BY_UV or mat.uv1_world_triplanar
+		mat.uv1_triplanar_sharpness = Photo.SHARPNESS if photo else 1.0
+		mat.uv1_scale = Vector3.ONE / photo[1] if photo else (s[1][0] if own else Vector3.ONE)
+		mat.albedo_color = Photo.gain(s[3]) if photo else s[3]
+		mat.albedo_texture = Photo.tex(photo[0]) if photo else (stains if own and on.noise else null)
+		mat.normal_enabled = photo or own and on.normal
+		mat.normal_texture = Photo.tex(photo[0] + "_n") if photo else (bumps if own and on.normal else null)
+		mat.normal_scale = s[1][1] if own else 1.0
+		mat.roughness_texture = mat.normal_texture if photo else (polish if own and on.roughness else null)
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE if photo else BaseMaterial3D.TEXTURE_CHANNEL_RED
+		mat.roughness = 1.0 if photo else (s[1][2] if own and on.roughness else s[2])
+	for m in photo_mats:
+		Photo.put(m[0], on.photo, m[1])
+	world.seasons.tint_leaves()
+	world.terrain_mat.set_shader_parameter("photo_on", on.photo)
+	world.terrain_mat.set_shader_parameter("photos", Photo.tex("ground") if on.photo else null)
+	world.terrain_mat.set_shader_parameter("photo_bumps", Photo.tex("ground_n") if on.photo else null)
 	for mat in translucent:
 		mat.backlight_enabled = on.sss
 		mat.backlight = BACKLIGHT

@@ -42,7 +42,10 @@ shader_type spatial;
 render_mode cull_disabled;
 // Wing vertices have UV.x = 1 and UV.y = hinge distance from the body axis. INSTANCE_CUSTOM =
 // (phase, flap amplitude rad, flap speed rad/s, fold 0..1): folded wings lie back along the flanks.
+""" + preload("res://photo.gd").CODE + """
 void vertex() {
+	photo_p = vec3(VERTEX.x, -VERTEX.z, VERTEX.y);  // the feathers lie towards the tail (+Z)
+	photo_n = NORMAL.xzy;
 	if (UV.x > 0.5) {
 		float side = sign(VERTEX.x);
 		float d = abs(VERTEX.x) - UV.y;
@@ -57,7 +60,7 @@ void vertex() {
 	}
 }
 void fragment() {
-	ALBEDO = COLOR.rgb;  // vertex colour (body part) x instance colour (per-bird tint)
+	ALBEDO = COLOR.rgb * photo(photo_p, photo_n);  // vertex colour (body part) x instance colour (per-bird tint)
 	ROUGHNESS = 0.9;
 }
 """
@@ -117,6 +120,7 @@ func setup() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = Shader.new()
 	mat.shader.code = SHADER
+	world.gfx.add_photo(mat, ["feathers", 0.1])
 	for s in Species.size():
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D

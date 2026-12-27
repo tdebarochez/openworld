@@ -5,6 +5,7 @@ extends Node
 ## of the seed (village_life, memoised like world.village, each object owned by the zone holding its
 ## origin); everything moves in shaders driven by a few uniforms set here once a frame.
 
+const Photo := preload("res://photo.gd")
 enum Animal { SHEEP, COW }
 const ANIMAL_FILES := ["sheep", "cow"]  # tools/make_animals.py
 # Per Animal: head count (min, max), spread round the flock's centre (m, σ), personal space (m).
@@ -82,7 +83,10 @@ shader_type spatial;
 render_mode cull_disabled;
 uniform float shown = 1.0;
 uniform float wind = 1.0;
+""" + Photo.CODE + """
 void vertex() {
+	photo_p = VERTEX;
+	photo_n = NORMAL;
 	float hang = clamp(-VERTEX.y, 0.0, 1.0);
 	float t = TIME * 2.2 + dot(MODEL_MATRIX[3].xz, vec2(0.9, 1.7)) + VERTEX.x * 1.3;
 	VERTEX.z += hang * hang * wind * (0.12 * sin(t) + 0.05 * sin(2.7 * t + 1.0));
@@ -92,7 +96,7 @@ void vertex() {
 	}
 }
 void fragment() {
-	ALBEDO = COLOR.rgb;
+	ALBEDO = COLOR.rgb * photo(photo_p, photo_n);
 	ROUGHNESS = 1.0;
 }
 """
@@ -103,7 +107,10 @@ const ANIMAL_SHADER := """
 shader_type spatial;
 uniform vec3 albedo : source_color;
 uniform float graze = 1.2;  // rad: the head down to the grass
+""" + Photo.CODE + """
 void vertex() {
+	photo_p = VERTEX;
+	photo_n = NORMAL;
 	float ph = dot(MODEL_MATRIX[3].xz, vec2(1.7, 2.3));
 	if (COLOR.a > 0.75) {
 		float down = smoothstep(-0.35, 0.05, sin(TIME * 0.21 + ph));
@@ -122,7 +129,7 @@ void vertex() {
 	}
 }
 void fragment() {
-	ALBEDO = albedo * COLOR.rgb;
+	ALBEDO = albedo * COLOR.rgb * photo(photo_p, photo_n);
 	ROUGHNESS = 0.9;
 }
 """
@@ -561,6 +568,7 @@ static func _boxes(parts: Array) -> ArrayMesh:
 
 func _mat(colour: String) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
+	m.resource_name = colour  # photo.gd's PARTS
 	m.albedo_color = world.seasons.colour(colour)
 	m.roughness = 0.9
 	return m

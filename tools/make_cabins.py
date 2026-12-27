@@ -28,7 +28,7 @@ from mathutils import Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True  # no __pycache__ in tools/
 from make_houses import (GLASS, ROOF, STONE, WALL, WOOD, Z, balcony, barge, box, chalet_window,  # noqa: E402
-                         chimney, firewood, gable, log_facade, material, para, plank_door, prism, ring, roof,
+                         chimney, firewood, gable, grain, log_facade, material, para, plank_door, prism, ring, roof,
                          sides, turn)
 from make_trees import bake_shade, export  # noqa: E402
 
@@ -353,6 +353,7 @@ def build(name, fn, slots, palette, reach):
     for f in bm.faces:
         f.smooth = False
     bake_shade(bm, reach, strength=0.5, base=0.85)
+    grain(bm)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     xs, ys, zs = ([v.co[i] for v in bm.verts] for i in range(3))

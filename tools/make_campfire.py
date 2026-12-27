@@ -27,7 +27,7 @@ from mathutils import Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True  # no __pycache__ in tools/
 from make_cabins import stick  # noqa: E402
-from make_houses import Z, box, material  # noqa: E402
+from make_houses import Z, box, grain, material  # noqa: E402
 from make_landmarks import frustum, lump  # noqa: E402
 from make_rocks import stone  # noqa: E402
 from make_trees import bake_shade, export  # noqa: E402
@@ -186,6 +186,7 @@ def build(name, fn, palette):
     for f in bm.faces:
         f.smooth = False
     bake_shade(bm, 0.8, strength=0.5, base=0.8)
+    grain(bm)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     xs, ys, zs = ([v.co[i] for v in bm.verts] for i in range(3))
