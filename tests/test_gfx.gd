@@ -2,7 +2,7 @@ extends SceneTree
 # Run: godot --headless --path . -s tests/test_gfx.gd
 # Every graphics option has a switch in the pause menu that turns its effect on and off, is saved and
 # loaded again, and "Rétablir par défaut" restores them all. The mirror camera is the player's reflected
-# in the water, and only runs with water in view.
+# in the water, and only runs with water in view: not for a lake under the ground or behind a hill.
 
 const Menu := preload("res://menu.gd")
 
@@ -118,19 +118,49 @@ func _run() -> void:
 	g.set_option("planar", true)
 	w.player.set_physics_process(false)
 	var water: Node3D = get_nodes_in_group(&"water")[0]
-	w.player.global_position = water.global_position + Vector3(0, 5, 0)
+	var over := water.global_position  # the middle of its water: most of the zone may be dry
+	for i in 1024:
+		var q := water.global_position + Vector3(i % 32 * 4 - 62, 0, i / 32 * 4 - 62)
+		if w.height(q.x, q.z) < w.height(over.x, over.z):
+			over = q
+	w.player.global_position = over + Vector3(0, 5, 0)
 	var cam: Camera3D = w.player.camera
 	cam.rotation.x = -0.3
-	g._mirror(false)
-	assert(g.mirror.render_target_update_mode == SubViewport.UPDATE_ALWAYS)
+	var shown := func() -> bool:  # once the rays looking for water went all round from here
+		g._rays_known = 0
+		while g._rays_known < g.RAYS:
+			g._mirror(false)
+		return g.mirror.render_target_update_mode == SubViewport.UPDATE_ALWAYS
+	assert(shown.call())
 	var p := Vector3(3, 2, -20)  # in front, above the water, in the view's frame
 	var at: Vector3 = cam.global_transform * p
 	var under: Vector3 = g.mirror_cam.global_transform.affine_inverse() * Vector3(at.x, -at.y, at.z)
 	assert(under.is_equal_approx(Vector3(p.x, -p.y, p.z)), "mirror camera: %s" % under)
 	assert(is_equal_approx(g.mirror_cam.global_basis.determinant(), 1.0))
 	cam.rotation.x = PI / 2.0  # straight up
-	g._mirror(false)
-	assert(g.mirror.render_target_update_mode == SubViewport.UPDATE_DISABLED, "mirror rendered without water in view")
+	assert(not shown.call(), "mirror rendered without water in view")
+	w.player.global_position.y += 100.0  # a jump: true until the rays have been cast again
+	assert(g._water_in_view(cam), "reflections missing after a camera cut")
+	w.player.set_view(w.player.View.ISO)
+	w.player.global_position = over + Vector3(0, 1, 0)
+	w.player._follow()
+	assert(shown.call(), "no reflections in the iso view")
+	w.player.set_view(w.player.View.FIRST)
+
+	# At the village nearest the origin, lakes around: none shows from the ground, behind the terrain…
+	var village: Vector2 = w.village_site(Vector2i.ZERO).centre + Vector2(11, 11)
+	w.player.global_position = Vector3(village.x, w.height(village.x, village.y) + 1.0, village.y)
+	cam.rotation.x = 0.0
+	while not w.missing_cells_near(w.player.global_position).is_empty() or not w.jobs.is_empty():
+		await process_frame
+	assert(get_nodes_in_group(&"water").any(func(n): return n.global_position.distance_to(w.player.global_position) < 200.0))
+	for yaw in [PI / 4.0, 4.0]:
+		w.player.rotation.y = yaw
+		assert(not shown.call(), "mirror rendered for hidden water, yaw %f" % yaw)
+	# … but one does from above, looking the same way.
+	w.player.global_position.y += 60.0
+	cam.rotation.x = -0.3
+	assert(shown.call(), "no reflections on the lake seen over the ground")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Menu.path))
 	print("GFX OK")
 	quit()

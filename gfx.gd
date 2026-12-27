@@ -39,6 +39,14 @@ const BACKLIGHT := Color(0.4, 0.4, 0.4)  # share of the light coming through, ti
 const SUN_SIZE := 0.6  # degrees (the real one is 0.53): shadows blur away from what casts them
 const WATER_LAYER := 2  # visual layer bit of the water, the mist and the piers' feet, which the mirror camera doesn't see
 const MIRROR_SCALE := 0.5  # of the window's resolution
+# Looking for water in view (_water_in_view): rays from the camera, all around, over the terrain's lowest points.
+const RAYS := 128
+const RAY_STEP := 8.0  # m, or RAY_GROWTH of the distance
+const RAY_GROWTH := 0.04
+const RAY_BUDGET := 200  # steps per frame: about 16 frames all round at the default view distance…
+const RAY_PER_M := 400.0  # …and more when moving fast (gliding): all round at least every 8 m there
+const RAY_LIFT := 0.5  # m above the camera: water about to show over a crest is found ahead of time
+const RAY_JUMP := 5.0  # m in a frame: a camera cut, what the rays found is void
 const SHUTTER := 1.0 / 90.0  # s of movement in the motion blur, whatever the frame rate
 # Second pass of the water: the scene seen from under the surface, stronger at grazing angles.
 const MIRROR_SHADER := """
@@ -82,6 +90,12 @@ var mirror_cam := Camera3D.new()
 var mirror_mat := ShaderMaterial.new()
 var blur: CompositorEffect  # motion_blur.gd, null without a RenderingDevice
 var _drift := Vector2.ZERO  # of the waves
+var _seen := {}  # ray -> corners of the stretch of water it found, on the water's plane
+var _ray := 0  # the next one
+var _rays_known := 0  # cast since the last camera cut
+var _eye := Vector3.INF  # of the last frame
+var _steps: Array[Vector3] = []  # along a ray: distance of the near and far end, height of the waves there
+var _reach := 0.0  # m, of _steps
 
 
 static func available(option: Array) -> bool:
@@ -315,18 +329,93 @@ func _mirror(winter: bool) -> void:
 		mirror_cam.environment.set(p, env.get(p))
 
 
-## Whether a zone's water is in front of `cam`: the second render is skipped otherwise.
+## Whether `cam` may see water: the second render is skipped otherwise. A zone's water lies mostly under
+## its ground, and hills hide the rest, so rays look for it all around the camera, a few per frame; what
+## they found is then only checked against the view's sides. When in doubt, true: a needless render costs
+## time, missing reflections show.
 func _water_in_view(cam: Camera3D) -> bool:
+	var env: Environment = world.seasons.env
+	var reach := minf(env.fog_depth_end, cam.far) if env.fog_enabled else cam.far  # the fog hides all past its end
+	if reach != _reach:
+		_reach = reach
+		_steps.clear()
+		_rays_known = 0
+		var near := 0.0
+		while near < reach:
+			var far := minf(near + maxf(RAY_STEP, near * RAY_GROWTH), reach)
+			_steps.append(Vector3(near, far, Water.crest(near)))
+			near = far
+	var eye := cam.global_position + Vector3.UP * RAY_LIFT
+	if cam.projection == Camera3D.PROJECTION_ORTHOGONAL:  # iso: from right above the middle of the picture, nothing hides
+		var back := cam.global_basis.z
+		eye -= back * (eye.y - world.WATER_LEVEL) / maxf(back.y, 0.1)
+		eye.y = 1e5
+	var moved := eye.distance_to(_eye)
+	if moved > RAY_JUMP:
+		_rays_known = 0
+		moved = 0.0
+	_eye = eye
+	var budget := maxi(RAY_BUDGET, int(moved * RAY_PER_M))
+	while budget > 0:
+		budget -= _cast(_ray, eye)
+		_ray = (_ray + 49) % RAYS  # spread around, so the first rays already find any wide water
+		_rays_known += 1
+	if _rays_known < RAYS:
+		return true
 	var planes := cam.get_frustum()  # facing outwards
-	var h: float = world.ZONE_SIZE / 2.0
-	for w: Node3D in get_tree().get_nodes_in_group(&"water"):
-		var c := w.global_position
+	for at: PackedVector3Array in _seen.values():
 		var out := false
-		for p in planes:  # out of view: its four corners all past one side of the view
-			if p.is_point_over(c + Vector3(h, 0, h)) and p.is_point_over(c + Vector3(-h, 0, h)) \
-					and p.is_point_over(c + Vector3(h, 0, -h)) and p.is_point_over(c + Vector3(-h, 0, -h)):
+		for p in planes:  # out of view: its four corners all past one side of the view, and the waves' crests too
+			if p.distance_to(at[0]) > 1.0 and p.distance_to(at[1]) > 1.0 and p.distance_to(at[2]) > 1.0 and p.distance_to(at[3]) > 1.0:
 				out = true
 				break
 		if not out:
 			return true
 	return false
+
+
+## Looks for water from `eye` along ray `i`: it shows where the slope down to it is above the slopes to
+## all the ground before. Returns the number of steps taken.
+func _cast(i: int, eye: Vector3) -> int:
+	var dir := Vector2.from_angle(TAU * i / RAYS)
+	var size: float = world.ZONE_SIZE
+	var square: float = world.COARSE_RES
+	var side: int = world.LOW_SIDE
+	var from := Vector2(eye.x, eye.z) + Vector2.ONE * size / 2.0
+	var h: float = eye.y - world.WATER_LEVEL
+	var last := (_steps[0].z - h) / _reach  # no water can show above this slope
+	var slope := -INF  # the steepest up to here
+	var cell := Vector2i.MAX
+	var lows: PackedFloat32Array
+	var wet := false
+	var first := INF
+	var end := 0.0
+	var n := 0
+	var share := 0.25 if i % 2 else 0.75  # of a step: every other ray looks between its neighbours' points
+	for s in _steps:
+		n += 1
+		var p := from + dir * lerpf(s.x, s.y, share)
+		var c := Vector2i((p / size).floor())
+		if c != cell:
+			cell = c
+			var zone = world.zones.get(c)
+			lows = zone.get_meta(&"lows") if zone else PackedFloat32Array()
+			wet = zone and zone.has_meta(&"wet")
+		if lows.is_empty():
+			continue
+		var low: float = lows[int((p.y - c.y * size) / square) * side + int((p.x - c.x * size) / square)] - world.WATER_LEVEL
+		if wet and low < s.z and (s.z - h) / s.y >= slope:
+			first = minf(first, s.x)
+			end = s.y
+		slope = maxf(slope, (low - h) / (maxf(s.x, 1.0) if low < h else s.y))
+		if slope > last:
+			break
+	if end > 0.0:
+		var o := Vector3(eye.x, world.WATER_LEVEL, eye.z)
+		var a := dir.rotated(-PI / RAYS)
+		var b := dir.rotated(PI / RAYS)
+		_seen[i] = PackedVector3Array([o + Vector3(a.x, 0, a.y) * first, o + Vector3(b.x, 0, b.y) * first,
+			o + Vector3(a.x, 0, a.y) * end, o + Vector3(b.x, 0, b.y) * end])
+	else:
+		_seen.erase(i)
+	return n
