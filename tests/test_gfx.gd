@@ -29,7 +29,13 @@ func _run() -> void:
 	var ground := func(p: String) -> bool: return w.terrain_mat.get_shader_parameter(p) == true
 	w.weather.set_preset(1)  # cirrus: no rain, clear light
 	w.daynight.set_time(18.8)  # low sun: the hour of the volumetric light
+	var clouds: ShaderMaterial = w.find_children("", "MeshInstance3D", false, false).filter(
+		func(n): return n.get_script() == preload("res://clouds.gd"))[0].material_override
+	var steep := func() -> float:  # total steepness of the waves
+		return Array(w.water_mat.get_shader_parameter("wave")).reduce(func(s, v): return s + v.y, 0.0)
 	var seen := {  # option -> whether its effect shows
+		"waves": func(): return steep.call() > 0.4 and steep.call() < 1.0,  # 1: the surface could loop over itself
+		"clouds": func(): return clouds.get_shader_parameter("march") and clouds.get_shader_parameter("lobes_tex") != null,
 		"noise": func(): return ground.call("noise_on") and bark.albedo_texture != null,
 		"normal": func(): return ground.call("normal_on") and bark.normal_enabled and w.water_mat.normal_enabled,
 		"roughness": func(): return ground.call("roughness_on") and bark.roughness_texture != null,
@@ -51,6 +57,23 @@ func _run() -> void:
 			await process_frame
 			await process_frame
 			assert(seen[o[0]].call() == v, "%s %s: no effect" % [o[0], v])
+
+	# Waves: steeper in the rain (foam), still under the winter ice, moving, and the same in the mirror's pass.
+	var calm: float = steep.call()
+	var moved: PackedVector4Array = w.water_mat.get_shader_parameter("wave")
+	await process_frame
+	assert(w.water_mat.get_shader_parameter("wave") != moved, "waves don't move")
+	assert(g.mirror_mat.get_shader_parameter("wave") == w.water_mat.get_shader_parameter("wave"))
+	w.weather.set_preset(6)  # nimbostratus
+	await process_frame
+	await process_frame
+	assert(steep.call() > calm * 1.2 and steep.call() < 1.0, "rain: steepness %f, calm %f" % [steep.call(), calm])
+	w.seasons.set_season(w.seasons.Season.WINTER)
+	await process_frame
+	await process_frame
+	assert(steep.call() == 0.0, "waves in the ice")
+	w.seasons.set_season(w.seasons.Season.SUMMER)
+	w.weather.set_preset(1)
 
 	# Saved, and loaded again as on the next start; then back to the defaults.
 	m.gfx_switches.planar.button_pressed = true

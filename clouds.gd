@@ -7,6 +7,9 @@ extends MeshInstance3D
 ## weighted by weather.gd's amounts (blended towards the upwind horizon with the coming weather). The
 ## cumulonimbus tower is a billboard computed in the shader (a vertical plane facing the camera through
 ## the storm), sorted per pixel against the middle and low planes; lightning bolts the same way.
+## With gfx.gd's "clouds" option the thick ones (cumulus, stratocumulus, stratus, altocumulus, the tower)
+## are raymarched volumes instead, from the same recipes; the thin high ones and the plain grey sheets
+## (altostratus, nimbostratus) stay planes.
 ## Unshaded and fog-free; drawn before every other transparent object, over the sky (hides the stars)
 ## and the fully fogged distant terrain. Colours come from what daynight.gd set for the hour (light,
 ## horizon haze, sky top, already dimmed by overcast and lit by flashes), so no light logic is repeated.
@@ -14,6 +17,7 @@ extends MeshInstance3D
 const WRAP := 240000.0  # m: drifts wrap here, a whole number of repeats of every noise scale below
 # m per game hour by layer (winds strengthen with height): the drift follows the game clock like the sun,
 # so +/- runs it both ways. A game hour lasts 50 real s: 30, 18 and 10 m/s at normal speed.
+const LOBES := 48  # texels per side of the volumes' noise
 const SPEED := Vector3(1500.0, 900.0, 500.0)
 const SHADER := """
 shader_type spatial;
@@ -36,7 +40,147 @@ uniform vec3 low_now;  // stratocumulus, stratus, cumulus
 uniform vec3 low_ahead;
 uniform vec4 storm;  // cumulonimbus: world xz, amount, base radius
 uniform vec4 bolt;  // lightning: world xz, brightness, shape seed
+uniform bool march = false;  // volumes instead of planes for the thick clouds (gfx.gd's "clouds" option)
+uniform highp sampler3D lobes_tex : filter_linear, repeat_enable;  // 0 in the middle of a lobe, 1 between them
 varying vec3 world_pos;
+
+const float LOW_DEPTH = 1100.0;  // m, tallest low cloud
+const float MID_DEPTH = 450.0;
+const int FINE = 3;
+
+float lobes(vec3 p) {  // three sizes of cauliflower
+	return textureLod(lobes_tex, p / 4000.0, 0.0).r * 0.55 + textureLod(lobes_tex, p / 1500.0, 0.0).r * 0.3
+		+ textureLod(lobes_tex, p / 500.0, 0.0).r * 0.15;
+}
+float fbm0(vec2 p) { return textureLod(fbm_tex, p, 0.0).r; }
+float cell0(vec2 p) { return textureLod(cell_tex, p, 0.0).r; }
+
+// Density 0..1 of the low layer at p (downwind after the drift, m above the base, across) for the
+// amounts `a`: the planes' recipes give how deep the cloud is there, `carve` (lobes) what is cut out.
+float low_density(vec3 p, vec3 a, float carve) {
+	float d = 0.0;
+	float base = smoothstep(0.0, 70.0, p.y);  // flat undersides
+	if (a.z > 0.0) {  // cumulus
+		float n = fbm0(p.xz / 5000.0) * 0.8 + fbm0(p.xz / 5000.0 * 3.0 + 0.37) * 0.2;
+		float edge = mix(0.72, 0.38, a.z);
+		float s = clamp((n - edge) / 0.3, 0.0, 1.0);
+		float top = LOW_DEPTH * min(sqrt(s) * 1.7, 1.0) * (0.65 + 0.35 * s);  // rises steeply, then domes
+		d = clamp((top - p.y - carve * 700.0) / 120.0, 0.0, 1.0) * min(a.z * 4.0, 1.0);
+	}
+	if (a.x > 0.0) {  // stratocumulus
+		float n = fbm0(p.xz / 12000.0 + 0.15);
+		float c = 1.0 - cell0(p.xz / 8000.0 + (n - 0.5) * 0.12);
+		float edge = mix(0.7, 0.15, a.x);
+		float top = 550.0 * sqrt(clamp(((c + n) * 0.5 - edge) / 0.3, 0.0, 1.0));
+		d = max(d, clamp((top - p.y - carve * 260.0) / 120.0, 0.0, 1.0) * min(a.x * 3.0, 1.0));
+	}
+	if (a.y > 0.0) {  // stratus
+		float f = 300.0 - 120.0 * fbm0(p.xz / 30000.0 + 0.9) - 80.0 * carve - p.y;
+		d = max(d, clamp(f / 150.0, 0.0, 1.0) * a.y * 0.6);
+	}
+	return d * base;
+}
+
+float mid_density(vec3 p, vec3 a, float carve) {  // altocumulus: flattened puffs in rows
+	float rows = sin((p.x + fbm0(p.xz / 30000.0) * 10000.0) * TAU / 2000.0) * 0.5 + 0.5;
+	float patch = smoothstep(0.0, 0.25, fbm0(p.xz / 40000.0 + 0.1) - mix(0.7, 0.2, a.x));
+	float puff = (1.0 - cell0(p.xz / 6000.0)) - 0.3 * (1.0 - rows) - (1.0 - patch);
+	float f = (puff - 0.25) * 900.0 - abs(p.y - 170.0) - carve * 200.0;
+	return clamp(f / 110.0, 0.0, 1.0) * min(a.x * 3.0, 1.0);
+}
+
+// March through a layer `depth` m thick on the plane at `height`, light taps towards the sun at every
+// point inside a cloud. Premultiplied colour + alpha.
+vec4 slab(vec3 cam, vec3 dir, float up, bool low, float height, float depth, int steps, vec3 a, float moved, float dither) {
+	vec2 perp = vec2(-wind.y, wind.x);
+	float stride = depth / up / float(steps);  // through clear air; back up and take FINE as many inside a cloud
+	float t = (height - cam.y) / up;
+	float end = t + depth / up;
+	float dt = stride;
+	int clear = FINE;  // fine steps in a row that found nothing
+	t += dt * dither;
+	vec3 sun = vec3(dot(sun_dir.xz, wind), sun_dir.y, dot(sun_dir.xz, perp));
+	float mu = max(dot(dir, sun_dir), 0.0);
+	vec3 rim = light * 0.5 * pow(mu, 12.0);  // silver lining: forward scattering
+	vec3 sum = vec3(0.0);
+	float through = 1.0;  // light still coming from behind
+	for (int i = 0; i < steps * 4 && t < end; i++) {
+		vec3 w = cam + dir * t;
+		vec3 p = vec3(dot(w.xz, wind) - moved, w.y - height, dot(w.xz, perp));
+		// Carving only removes: nothing to cut (and no 3D reads) where the uncarved cloud is empty.
+		if ((low ? low_density(p, a, 0.0) : mid_density(p, a, 0.0)) <= 0.0) {
+			clear++;
+			if (clear >= FINE) dt = stride;
+			t += dt;
+			continue;
+		}
+		if (clear >= FINE) {  // just entered: the edge is somewhere in the last stride
+			clear = 0;
+			dt = stride / float(FINE);
+			t -= dt * float(FINE - 1);
+			continue;
+		}
+		clear = 0;
+		t += dt;
+		float carve = lobes(p);
+		float d = low ? low_density(p, a, carve) : mid_density(p, a, carve);
+		if (d <= 0.0) continue;
+		float depth_to_sun = 0.0;
+		for (int j = 0; j < 3; j++) {
+			vec3 q = p + sun * (j == 0 ? 80.0 : (j == 1 ? 240.0 : 560.0));
+			depth_to_sun += (low ? low_density(q, a, carve) : mid_density(q, a, carve)) * (j == 0 ? 130.0 : (j == 1 ? 240.0 : 400.0));
+		}
+		float sunlit = exp(-depth_to_sun / 260.0);
+		float sky_open = clamp(p.y / depth, 0.0, 1.0);
+		vec3 col = mix(shade * mix(0.72, 1.0, sky_open), lit * 1.12, sunlit * 0.85 + 0.15 * sky_open) + rim * sunlit * through;
+		float stopped = 1.0 - exp(-d * dt / 100.0);
+		sum += col * stopped * through;
+		through *= 1.0 - stopped;
+		if (through < 0.02) break;
+	}
+	return vec4(sum, 1.0 - through);
+}
+
+// Metres inside the cumulonimbus (negative: at least about that far outside).
+float tower(vec3 w, float top) {
+	float h = (w.y - 1200.0) / (top - 1200.0);
+	float anvil = smoothstep(0.75, 0.95, h);
+	vec2 at = w.xz - storm.xy - wind * anvil * 8000.0;
+	vec3 p = vec3(w.x - storm.x, w.y, w.z - storm.y);
+	float lumps = textureLod(lobes_tex, p / 26000.0, 0.0).r * 2200.0 + textureLod(lobes_tex, p / 7000.0, 0.0).r * 900.0;
+	float radius = 5000.0 + 2000.0 * smoothstep(0.0, 0.75, h) + anvil * 12000.0;
+	return min(radius - length(at) - lumps, min(w.y - 1200.0, top - w.y - lumps * 0.25));
+}
+
+// The tower as a volume: strides as long as the distance to it. Returns premultiplied colour + alpha.
+vec4 march_tower(vec3 cam, vec3 dir, float top, float dither, out float t_hit) {
+	t_hit = 1e9;
+	float t = (1200.0 - cam.y) / max(dir.y, 1e-3);
+	vec2 rel = storm.xy - cam.xz;
+	t = max(t, dot(rel, normalize(dir.xz + 1e-5)) / max(length(dir.xz), 1e-3) - 27000.0);
+	float end = min((top - cam.y) / max(dir.y, 1e-3), t + 60000.0);
+	vec3 sum = vec3(0.0);
+	float through = 1.0;
+	t += 300.0 * dither;
+	for (int i = 0; i < 56 && t < end; i++) {
+		vec3 w = cam + dir * t;
+		float inside = tower(w, top);
+		float dt = max(260.0, -inside * 0.7);
+		if (inside > 0.0) {
+			t_hit = min(t_hit, t);
+			float open = clamp(1.0 - tower(w + sun_dir * 900.0, top) / 1300.0, 0.0, 1.0) * 0.6
+				+ clamp(1.0 - tower(w + sun_dir * 2400.0, top) / 2600.0, 0.0, 1.0) * 0.4;
+			float h = clamp((w.y - 1200.0) / (top - 1200.0), 0.0, 1.0);
+			vec3 col = mix(shade * mix(0.3, 0.85, smoothstep(0.0, 0.7, h)), lit * 1.1 + light * 0.15, open * smoothstep(-0.05, 0.35, h));
+			float stopped = 1.0 - exp(-clamp(inside / 350.0, 0.0, 1.0) * dt / 220.0);
+			sum += col * stopped * through;
+			through *= 1.0 - stopped;
+			if (through < 0.02) break;
+		}
+		t += dt;
+	}
+	return vec4(sum, 1.0 - through);
+}
 
 float fbm(vec2 p) { return texture(fbm_tex, p).r; }
 float cell(vec2 p) { return texture(cell_tex, p).r; }
@@ -66,6 +210,7 @@ void fragment() {
 	vec2 perp = vec2(-wind.y, wind.x);
 	float sun_cos = dot(dir, sun_dir);
 	vec3 ahead_k = vec3(0.0);  // per layer: how far upwind the hit is (0 overhead → 1 at 30 km)
+	float dither = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));  // breaks the steps' bands
 	vec2 hit[3];
 	vec2 q[3];  // wind-aligned (along, across) after the drift: whole repeats when a drift wraps
 	for (int i = 0; i < 3; i++) {
@@ -103,7 +248,9 @@ void fragment() {
 	// nimbostratus dark featureless sheet.
 	vec4 M = vec4(0.0);
 	a = mix(mid_now, mid_ahead, ahead_k.y);
-	if (mid_now.x + mid_ahead.x > 0.0) {
+	if (march && a.x > 0.0 && fade > 0.0) {
+		M = slab(cam, dir, up, false, heights.y, MID_DEPTH, 10, a, drift.y, dither);
+	} else if (!march && mid_now.x + mid_ahead.x > 0.0) {
 		float rows = sin((q[1].x + fbm(q[1] / 30000.0) * 10000.0) * TAU / 2000.0) * 0.5 + 0.5;
 		float patch = smoothstep(0.0, 0.25, fbm(q[1] / 40000.0 + 0.1) - mix(0.7, 0.2, a.x));
 		float puff = (1.0 - cell(q[1] / 6000.0)) - 0.3 * (1.0 - rows) + 0.6 * (fbm(q[1] / 1500.0) - 0.5) - (1.0 - patch);
@@ -123,18 +270,21 @@ void fragment() {
 	// Low: stratus hazy grey layer; stratocumulus lumpy rolls with gaps; cumulus puffs; storm base.
 	vec4 L = vec4(0.0);
 	a = mix(low_now, low_ahead, ahead_k.z);
-	if (low_now.y + low_ahead.y > 0.0) {
+	if (march && a.x + a.y + a.z > 0.0 && fade > 0.0) {
+		L = slab(cam, dir, up, true, heights.z, LOW_DEPTH, 24, a, drift.z, dither);
+	}
+	if (!march && low_now.y + low_ahead.y > 0.0) {
 		float f = fbm(q[2] / 30000.0 + 0.9) * 0.7 + fbm(vec2(q[2].x / 12000.0, q[2].y / 4000.0)) * 0.3;
 		L = over(L, mix(shade, haze, 0.35) * (0.85 + 0.15 * f), a.y * (0.85 + 0.15 * f));
 	}
-	if (low_now.x + low_ahead.x > 0.0) {
+	if (!march && low_now.x + low_ahead.x > 0.0) {
 		float n = fbm(q[2] / 12000.0 + 0.15);
 		float c = 1.0 - cell(q[2] / 8000.0 + (n - 0.5) * 0.12);  // warped: lumps, not discs
 		float edge = mix(0.7, 0.15, a.x);
 		vec3 col = mix(lit * 0.95, shade * 0.75, smoothstep(0.3, 0.8, n * 0.75 + c * 0.25));
 		L = over(L, col, smoothstep(edge, edge + 0.12, (c + n) * 0.5) * min(a.x * 3.0, 1.0));
 	}
-	if (low_now.z + low_ahead.z > 0.0) {
+	if (!march && low_now.z + low_ahead.z > 0.0) {
 		float n = fbm(q[2] / 5000.0) * 0.8 + fbm(q[2] / 5000.0 * 3.0 + 0.37) * 0.2;
 		float edge = mix(0.72, 0.38, a.z);
 		L = over(L, mix(lit, shade, smoothstep(edge, edge + 0.3, n)), smoothstep(edge, edge + 0.06, n) * min(a.z * 4.0, 1.0));
@@ -162,7 +312,7 @@ void fragment() {
 		float lumps = fbm(b.xy / 12000.0 + 0.2) - 0.5;
 		float lobe = cell(b.xy / 16000.0 + lumps * 0.1);  // ~1.3 km cauliflower lobes, warped
 		float edge = w * (1.0 + 0.4 * lumps) - abs(u) - lobe * 1500.0 * (1.0 - anvil);
-		float d = smoothstep(0.0, 300.0, edge) * smoothstep(0.0, 0.02, h) * (1.0 - smoothstep(0.97, 1.0, h + lumps * 0.06));
+		float d = march ? 0.0 : smoothstep(0.0, 300.0, edge) * smoothstep(0.0, 0.02, h) * (1.0 - smoothstep(0.97, 1.0, h + lumps * 0.06));
 		vec2 sun_h = normalize(sun_dir.xz + 1e-4);
 		float side = 0.5 + 0.5 * clamp(u / w, -1.0, 1.0) * dot(sun_h, across) - 0.25 * dot(sun_h, to);
 		float bright = clamp(0.65 * smoothstep(0.0, 0.85, h) + 0.3 * side + 0.3 * (1.0 - lobe) - 0.15, 0.0, 1.0);
@@ -174,7 +324,14 @@ void fragment() {
 		col = mix(col, haze, clamp(t_tower / 60000.0, 0.0, 0.6));
 		d *= smoothstep(storm.w * 0.4, storm.w * 0.8, distance(storm.xy, cam.xz)) * smoothstep(0.0, 0.05, dot(dir.xz, to))
 			* smoothstep(-0.01, 0.01, dir.y);
-		T = vec4(col * d, d);
+		T = vec4(col * d, d);  // marching: the rain shaft only, behind the volume
+		if (march && dir.y > 0.0) {
+			float t_hit;
+			vec4 V = march_tower(cam, dir, top, dither, t_hit) * smoothstep(0.0, 0.02, dir.y);
+			V.rgb = mix(V.rgb, haze * V.a, clamp(t_hit / 60000.0, 0.0, 0.6));
+			T = V + T * (1.0 - V.a);
+			t_tower = min(t_hit, t_tower);
+		}
 	}
 
 	// Lightning bolt: a jagged line from the cloud base to the ground.
@@ -210,6 +367,7 @@ void fragment() {
 var world  # world.gd
 var drift := Vector3.ZERO  # m per layer
 var lit: Color
+var lobes: ImageTexture3D  # the volumes' noise, null until they are shown
 var mat := ShaderMaterial.new()
 
 
@@ -271,6 +429,19 @@ static func cells(size: int, n: int, seed: int) -> Image:
 	return img
 
 
+## Tiling 3D cellular noise for the volumes, made when they are first shown.
+static func _lobes() -> ImageTexture3D:
+	var n := FastNoiseLite.new()
+	n.seed = 5
+	n.noise_type = FastNoiseLite.TYPE_CELLULAR
+	n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	n.frequency = 5.0 / LOBES
+	n.fractal_octaves = 2
+	var t := ImageTexture3D.new()
+	t.create(Image.FORMAT_L8, LOBES, LOBES, LOBES, false, n.get_seamless_image_3d(LOBES, LOBES, LOBES))
+	return t
+
+
 func _process(_delta: float) -> void:
 	global_position = world.player.camera.global_position
 	var r: float = world.player.camera.far * 0.9  # the view distance (P) moves the far plane
@@ -278,6 +449,10 @@ func _process(_delta: float) -> void:
 		mesh.radius = r
 		mesh.height = r * 2.0
 	var wx = world.weather
+	if world.gfx.on.clouds and not lobes:
+		lobes = _lobes()
+		mat.set_shader_parameter("lobes_tex", lobes)
+	mat.set_shader_parameter("march", world.gfx.on.clouds)
 	var h: float = world.daynight.hours()  # 64-bit: wrapped before it reaches the 32-bit shader
 	drift = Vector3(fposmod(h * SPEED.x, WRAP), fposmod(h * SPEED.y, WRAP), fposmod(h * SPEED.z, WRAP))
 	var sun: DirectionalLight3D = world.seasons.sun
