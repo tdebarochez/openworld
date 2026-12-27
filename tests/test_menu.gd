@@ -1,7 +1,7 @@
 extends SceneTree
 # Run: godot --headless --path . -s tests/test_menu.gd
 # Escape opens the pause menu (game paused: the clock stops, the hen doesn't move) and closes it; the
-# licences and the key list close first. The info overlay is hidden by default and shown from the menu.
+# licences and the key list close first. The info overlay is hidden by default and shown from the graphics options.
 # A key rebound in the menu moves the hen instead of the old one, a key taken by an action leaves the
 # one that had it, both choices are saved and loaded again, and "Rétablir par défaut" restores the keys.
 
@@ -75,10 +75,14 @@ func _run() -> void:
 	await _frames(3)
 	assert(w.daynight.time != t, "the clock stays stopped after the menu")
 
-	# The overlay, from the menu.
+	# The overlay, from the graphics options.
 	_tap(KEY_ESCAPE)
-	m.hud_button.pressed.emit()
-	assert(w.hud.visible and m.hud_button.text == "Masquer l'overlay")
+	m.main.get_child(4).pressed.emit()
+	assert(m.graphics.visible and m.hud_switch.is_visible_in_tree() and not m.hud_switch.button_pressed)
+	m.hud_switch.button_pressed = true
+	assert(w.hud.visible, "overlay not shown by its switch")
+	_tap(KEY_ESCAPE)  # back to the main page
+	assert(m.main.visible)
 	# Licences from the menu: Escape closes them, then the menu.
 	m.main.get_child(3).pressed.emit()
 	assert(m.credits.visible)
@@ -127,6 +131,12 @@ func _run() -> void:
 	assert(m.key_buttons[&"move_forward"].text == "W")
 	var cfg := ConfigFile.new()
 	assert(cfg.load(Menu.path) == OK and not cfg.has_section("keys") and cfg.get_value("ui", "hud") == true)
+
+	# The graphics page's own Rétablir par défaut hides the overlay again.
+	m.reset_graphics()
+	assert(not w.hud.visible and not m.hud_switch.button_pressed)
+	cfg = ConfigFile.new()  # load() keeps what is already there
+	assert(cfg.load(Menu.path) == OK and not cfg.has_section_key("ui", "hud"))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Menu.path))
 	print("MENU OK")
 	quit()

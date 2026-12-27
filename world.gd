@@ -273,6 +273,7 @@ var house_radius: Array[float] = []  # per kind, from the origin to the farthest
 var cabin_meshes: Array[Mesh] = []
 var cabin_shapes: Array[Shape3D] = []
 var cabin_boxes: Array[AABB] = []
+var pier_feet: Array[Mesh] = []  # per pier, its part under the water: cabin_meshes has the rest
 var landmark_meshes: Array[Mesh] = []  # LANDMARK_FILES order, then the windmill's sails
 var landmark_shapes: Array[Shape3D] = []  # trimesh per Landmark
 var feature_meshes: Array[Mesh] = []  # FEATURE_FILES order
@@ -369,9 +370,12 @@ func _init() -> void:
 	for file in ["cabin", "pier"]:
 		for k in CABIN_KINDS:
 			var m := _load_mesh("res://assets/cabins/%s_%d.glb" % [file, k])
-			cabin_meshes.append(m)
 			cabin_shapes.append(m.create_trimesh_shape())
 			cabin_boxes.append(m.get_aabb())
+			if file == "pier":  # its origin is at the water level
+				pier_feet.append(_cut(m, false))
+				m = _cut(m, true)
+			cabin_meshes.append(m)
 	for file in LANDMARK_FILES + ["windmill_sails"]:
 		landmark_meshes.append(_load_mesh("res://assets/landmarks/%s.glb" % file))
 	for k in Landmark.size():
@@ -420,6 +424,42 @@ func _load_mesh(path: String) -> ArrayMesh:
 		mat.vertex_color_use_as_albedo = true
 		mat.vertex_color_is_srgb = true
 	return mesh
+
+
+## The part of `mesh` above y = 0, or under it, with the same materials; open where it is cut.
+func _cut(mesh: ArrayMesh, above: bool) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for s in mesh.get_surface_count():
+		var data := MeshDataTool.new()
+		data.create_from_surface(mesh, s)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var empty := true
+		for f in data.get_face_count():
+			var corners := []  # of what is left of the triangle: [vertex, other vertex, how far towards it]
+			for i in 3:
+				var a := data.get_face_vertex(f, i)
+				var b := data.get_face_vertex(f, (i + 1) % 3)
+				var ya := data.get_vertex(a).y
+				var yb := data.get_vertex(b).y
+				if (ya >= 0.0) == above:
+					corners.append([a, a, 0.0])
+				if (ya >= 0.0) != (yb >= 0.0):
+					corners.append([a, b, ya / (ya - yb)])
+			for i in range(1, corners.size() - 1):
+				for c in [corners[0], corners[i], corners[i + 1]]:
+					var t: float = c[2]
+					st.set_normal(data.get_vertex_normal(c[0]).lerp(data.get_vertex_normal(c[1]), t).normalized())
+					st.set_tangent(data.get_vertex_tangent(c[0]))
+					st.set_color(data.get_vertex_color(c[0]).lerp(data.get_vertex_color(c[1]), t))
+					st.set_uv(data.get_vertex_uv(c[0]).lerp(data.get_vertex_uv(c[1]), t))
+					st.add_vertex(data.get_vertex(c[0]).lerp(data.get_vertex(c[1]), t))
+					empty = false
+		if not empty:
+			st.index()
+			st.set_material(mesh.surface_get_material(s))
+			st.commit(out)
+	return out
 
 
 func _ready() -> void:
@@ -1852,6 +1892,10 @@ func _attach_zone(d: Dictionary) -> void:
 		if list.is_empty():
 			continue
 		zone.add_child(_multimesh(cabin_meshes[k], list))
+		if k >= CABIN_KINDS:
+			var feet := _multimesh(pier_feet[k - CABIN_KINDS], list)
+			feet.layers = gfx.WATER_LAYER  # the mirror camera, under water too, would see them in front of the reflections
+			zone.add_child(feet)
 		for t in list if body else []:
 			var ccs := CollisionShape3D.new()
 			ccs.shape = cabin_shapes[k]

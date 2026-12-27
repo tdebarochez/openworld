@@ -2,8 +2,8 @@ extends CanvasLayer
 ## Pause menu, opened and closed with Escape; the game is paused while it is open. In a browser Escape
 ## leaves the pointer lock and may never reach the game, so the menu also opens when the mouse goes
 ## from captured to free without the game asking. Rebinds the keys (InputMap actions declared in
-## project.godot), switches the graphics options (gfx.gd), shows the licences (credits.gd) and shows or
-## hides the info overlay (world.hud); the choices are saved in `path` and loaded at start.
+## project.godot), switches the graphics options (gfx.gd) and, on the same page, the
+## info overlay (world.hud), shows the licences (credits.gd); the choices are saved in `path` and loaded at start.
 
 const ACTIONS := [  # [action, label], in the order listed
 	[&"move_forward", "Avancer"], [&"move_back", "Reculer"], [&"move_left", "Aller à gauche"],
@@ -22,12 +22,12 @@ static var path := "user://settings.cfg"  # tests point it elsewhere
 var world  # world.gd
 var cfg := ConfigFile.new()  # saved settings: [keys] action = events (only the rebound ones), [ui] hud, [graphics] option = bool (only the changed ones)
 var screen := Control.new()  # everything but the licences, shown while open
-var main := VBoxContainer.new()  # Reprendre, touches, licences, overlay
+var main := VBoxContainer.new()  # Reprendre, touches, licences, options graphiques
 var keys := VBoxContainer.new()  # the key list
-var graphics := VBoxContainer.new()  # gfx.gd's options
+var graphics := VBoxContainer.new()  # the info overlay and gfx.gd's options
 var gfx_switches := {}  # option key -> CheckButton
 var credits := preload("res://credits.gd").new()  # over the menu
-var hud_button := Button.new()
+var hud_switch := CheckButton.new()
 var key_buttons := {}  # action -> Button showing its keys
 var waiting: StringName = &""  # action whose new key is awaited
 var _was_captured := false
@@ -71,9 +71,12 @@ func _ready() -> void:
 	_button(main, "Configuration des touches", _show.bind(keys))
 	_button(main, "Licences", credits.toggle)
 	_button(main, "Options graphiques", _show.bind(graphics))
-	_button(main, "", toggle_hud, hud_button)
 	_title(graphics, "Options graphiques")
 	var switches := _list(graphics, 1)
+	hud_switch.text = "Afficher l'overlay"
+	hud_switch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_switch.toggled.connect(_set_hud)
+	switches.add_child(hud_switch)
 	for o in world.gfx.OPTIONS:
 		var b := CheckButton.new()
 		b.text = o[1]
@@ -129,7 +132,8 @@ func _list(page: Control, columns: int) -> GridContainer:
 	return grid
 
 
-func _button(parent: Control, text: String, action: Callable, b := Button.new()) -> void:
+func _button(parent: Control, text: String, action: Callable) -> void:
+	var b := Button.new()
 	b.text = text
 	b.pressed.connect(action)
 	parent.add_child(b)
@@ -145,12 +149,12 @@ func load_settings() -> void:
 			for e in events:
 				if e is InputEventKey:
 					InputMap.action_add_event(a, e)
-	world.hud.visible = cfg.get_value("ui", "hud", false) == true
 	_load_graphics()
 	_refresh()
 
 
 func _load_graphics() -> void:
+	world.hud.visible = cfg.get_value("ui", "hud", false) == true
 	for o in world.gfx.OPTIONS:
 		world.gfx.on[o[0]] = cfg.get_value("graphics", o[0], world.gfx.default(o)) == true
 	world.gfx.apply()
@@ -165,6 +169,8 @@ func _set_graphics(value: bool, key: String) -> void:
 func reset_graphics() -> void:
 	if cfg.has_section("graphics"):
 		cfg.erase_section("graphics")
+	if cfg.has_section_key("ui", "hud"):
+		cfg.erase_section_key("ui", "hud")
 	cfg.save(path)
 	_load_graphics()
 	_refresh()
@@ -197,11 +203,10 @@ func _show(page: Control) -> void:
 		main.get_child(1).grab_focus.call_deferred()  # Reprendre: keyboard navigation from there
 
 
-func toggle_hud() -> void:
-	world.hud.visible = not world.hud.visible
-	cfg.set_value("ui", "hud", world.hud.visible)
+func _set_hud(value: bool) -> void:
+	world.hud.visible = value
+	cfg.set_value("ui", "hud", value)
 	cfg.save(path)
-	_refresh()
 
 
 func _wait(action: StringName) -> void:
@@ -243,7 +248,7 @@ func _refresh() -> void:
 		key_buttons[a].text = s if s else "—"
 	for k in gfx_switches:
 		gfx_switches[k].set_pressed_no_signal(world.gfx.on[k])
-	hud_button.text = "Masquer l'overlay" if world.hud.visible else "Afficher l'overlay"
+	hud_switch.set_pressed_no_signal(world.hud.visible)
 
 
 static func key_name(e: InputEventKey) -> String:
