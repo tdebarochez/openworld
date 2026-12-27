@@ -6,18 +6,19 @@ Un monde ouvert en 3D, sans fin, où l'on incarne une poule. Il est fait avec Go
 
 ![La poule sur la place du marché de Brovade, en fin d'après-midi](docs/screenshot.jpg)
 
-Le monde se génère au fil des déplacements : prairies, forêts, lacs et montagnes, villages reliés par des routes, et repères visibles de loin. Il vit au rythme des heures, des saisons et de la météo. Tout ce qui le compose est généré par du code : le terrain, les modèles 3D et les sons. Le projet ne contient aucun asset fait à la main.
+Le monde se génère au fil des déplacements : prairies, forêts, rivières, lacs et montagnes, villages reliés par des routes, et repères visibles de loin. Il vit au rythme des heures, des saisons et de la météo. Tout ce qui le compose est généré par du code : le terrain, les modèles 3D et les sons. Le projet ne contient aucun asset fait à la main.
 
 ## Ce qu'on y trouve
 
 - **Le monde** : il est découpé en zones de 128 m, construites autour du joueur. Sur ordinateur, elles sont construites en arrière-plan. Leur détail diminue avec la distance, et la portée de vue va jusqu'à 2 km.
 - **Les paysages** : prairies, forêts de trois essences, bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
+- **Les rivières** : elles serpentent dans les plaines d'un lac à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des collines, sans entailler les montagnes. Les routes les franchissent sur des ponts de pierre.
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
   - des chats sur les bancs ;
   - de la fumée aux cheminées, des fenêtres qui s'allument le soir et du linge qui sèche ;
   - des forges, et des moutons et des vaches dans les prés autour.
-- **Les repères** : tours en ruine, moulins à vent, ponts de pierre, chapelles et menhirs. Des cabanes de pêcheur avec leur ponton bordent les lacs.
+- **Les repères** : tours en ruine, moulins à vent, ponts de pierre, chapelles et menhirs. Des cabanes de pêcheur bordent les lacs ; seuls les lacs plus grands qu'une zone (16 384 m²) ont un ponton, jamais les rivières.
 - **Les feux de camp** : dans des clairières en forêt, loin des villages. On les repère à leur fumée le jour et à leur lueur la nuit, et on les entend crépiter.
 - **Le temps** :
   - un cycle jour/nuit, avec la Voie lactée ;
@@ -237,14 +238,14 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 
 | Fichier | Rôle |
 |---|---|
-| `world.gd` | Zones, terrain, villages, routes, cabanes, repères, interface |
+| `world.gd` | Zones, terrain, rivières, villages, routes, cabanes, repères, interface |
 | `player.gd` | Déplacements, battements d'ailes, vol plané, caméras |
 | `hen.gd` | Animations de la poule |
 | `daynight.gd` | Heure du jour, soleil, lune, ciel, étoiles, étalonnage des couleurs |
 | `seasons.gd` | Saisons : couleurs, feuillage, neige, fleurs |
 | `weather.gd` | Météo, pluie, neige, orages |
 | `erosion.gd` | Érosion hydraulique des montagnes : ravines et vallées |
-| `water.gd` | Eau des lacs : vagues de Gerstner, écume sur les crêtes |
+| `water.gd` | Eau des lacs et des rivières : vagues de Gerstner, écume sur les crêtes |
 | `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |
 | `life.gd` | Vie des villages : fumée, fenêtres, linge, forges, troupeaux |
 | `ambience.gd` | Sons d'ambiance selon le lieu |

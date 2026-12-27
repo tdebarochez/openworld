@@ -64,7 +64,7 @@ func _check():
 			for dz in range(-1, 2):
 				var cs: Dictionary = w.cabin_site(cg + Vector2i(dx, dz))
 				if not cs.is_empty():
-					for it in [cs.cabin, cs.pier]:
+					for it in [cs.cabin] if cs.pier.is_empty() else [cs.cabin, cs.pier]:
 						assert(Vector2(it[0].x, it[0].z).distance_to(p) > c.CLEAR + w.CABIN_CLEAR, "campfire on a cabin")
 		var lg := Vector2i((p / w.LANDMARK_GRID).floor())
 		for dx in range(-1, 2):
