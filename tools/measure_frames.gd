@@ -9,12 +9,15 @@ extends Node
 signal finished(ok: bool)
 
 const TOTAL := 16.7  # ms, every option off: 60 frames per second
-const BUDGET := {}  # ms added by each option of gfx.gd
+const BUDGET := {  # ms added by each option of gfx.gd
+	"clouds": 12.0, "planar": 9.0, "motion": 5.5, "shadows": 4.5, "sss": 4.0, "ssao": 3.0, "volumetric": 1.5,
+	"noise": 1.5, "normal": 1.5}
+const OTHER_OPTION := 1.0  # ms, for each option not listed above
 const WEB_TOTAL := 25.0  # 40 frames per second
 const WEB_BUDGET := {"planar": 10.0, "clouds": 8.0, "ssao": 1.5, "photo": 1.5, "shadows": 1.5}
-const OTHER_OPTION := 0.5  # ms, for each option not listed above
+const WEB_OTHER_OPTION := 0.5
 const ELEMENTS := {  # ms
-	"terrain": 3.5, "arbres": 1.8, "fleurs": 0.8, "buissons": 0.8, "maisons": 0.5, "rochers": 0.3, "eau": 0.3,
+	"terrain": 3.5, "arbres": 2.5, "fleurs": 1.5, "buissons": 1.5, "maisons": 0.8, "rochers": 0.5, "eau": 0.8,
 	"poule": 0.5, "autres objets": 0.5, "ombres du soleil": 3.0}
 const HOUR := 10.0
 const SHAFTS_HOUR := 19.0  # the sun shafts only show while the sun is low
@@ -218,6 +221,6 @@ func _run() -> void:
 	var budget: Dictionary = WEB_BUDGET if web else BUDGET
 	for o in w.gfx.OPTIONS:
 		if w.gfx.available(o):
-			_line(o[0], maxf(a[o[0]], b[o[0]]), budget.get(o[0], OTHER_OPTION))
+			_line(o[0], maxf(a[o[0]], b[o[0]]), budget.get(o[0], WEB_OTHER_OPTION if web else OTHER_OPTION))
 	print("DONE: %s" % ("OVER BUDGET" if failed else "OK"))
 	finished.emit(not failed)

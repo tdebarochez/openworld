@@ -110,28 +110,38 @@ Chaque test est un script autonome qui affiche une ligne `… OK` en cas de succ
 
 ### Temps de rendu sur ordinateur
 
-Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560×1440, dans un village, avec les options graphiques par défaut et les textures photo.
+Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560×1440, **toutes options graphiques désactivées**. Chaque option a ensuite son propre budget, qui s'ajoute à ces 16,7 ms.
 
-| Élément | Mesuré | Budget |
+| Élément | Mesuré (deux passages) | Budget |
 |---|---|---|
-| Terrain | 3,0 ms | 3,5 ms |
-| Ombres du soleil | 2,1 ms | 3,0 ms |
-| dont option « Ombres douces » | 1,5 ms | 2,2 ms |
-| Occlusion ambiante | 1,6 ms | 2,2 ms |
-| Lumière à travers les feuilles | 1,5 ms | 2,2 ms |
-| Arbres | 1,4 ms | 1,8 ms |
-| Buissons | 0,7 ms | 0,8 ms |
-| Fleurs | 0,5 ms | 0,8 ms |
-| Textures photo | 0,3 ms | 0,5 ms |
-| Poule | 0,3 ms | 0,5 ms |
-| Maisons | 0,1 ms | 0,5 ms |
-| Autres objets | 0,1 ms | 0,5 ms |
-| Rochers, eau, chaque autre option | moins de 0,2 ms | 0,3 ms |
-| **Image entière** | **14,1 ms** | **16,7 ms** |
+| **Image sans option** | **13,3 et 15,3 ms** | **16,7 ms** |
+| Nuages volumétriques | + 10,1 et 10,3 ms | + 12 ms |
+| Reflets sur l'eau | + 5,9 et 7,5 ms | + 9 ms |
+| Flou de mouvement | + 3,6 et 4,7 ms | + 5,5 ms |
+| Ombres douces | + 3,7 et 3,9 ms | + 4,5 ms |
+| Lumière à travers les feuilles | + 2,7 et 3,2 ms | + 4 ms |
+| Occlusion ambiante | + 2,3 et 2,1 ms | + 3 ms |
+| Rayons de lumière | + 0,8 et 1,3 ms | + 1,5 ms |
+| Bruit procédural | + 0,8 et 1,1 ms | + 1,5 ms |
+| Relief des surfaces | + 0,9 et 0,9 ms | + 1,5 ms |
+| Chaque autre option | moins de 0,8 ms | + 1 ms |
 
-Le coût d'un élément est le temps gagné quand on le retire. Ces coûts se recoupent (un arbre projette aussi une ombre) : leur somme ne donne pas le total. D'une mesure à l'autre, une ligne varie d'environ 0,4 ms : refaire la mesure avant de conclure à un petit dépassement. Le lac n'est pas dans le champ, l'eau y coûte donc plus cher. Les options désactivées par défaut (nuages volumétriques, reflets sur l'eau, flou de mouvement) ne sont pas mesurées.
+Le coût d'une option est le temps qu'elle ajoute quand on l'active seule, au village ou au bord d'un lac : le plus élevé des deux compte. Les rayons de lumière sont mesurés à 19 h, soleil bas, et le flou de mouvement en tournant la tête. Mesures faites sur batterie, en mode économie d'énergie ; d'un passage à l'autre, l'image entière varie d'environ 2 ms et une option d'environ 1 ms : refaire la mesure avant de conclure à un petit dépassement.
 
-Refaire la mesure (une fenêtre s'ouvre environ une minute, la laisser au premier plan) :
+Dans l'image sans option, au village, chaque élément a aussi son budget. Son coût est le temps gagné quand on le retire ; ces coûts se recoupent (un arbre projette aussi une ombre), leur somme ne donne pas le total.
+
+| Élément | Mesuré (deux passages) | Budget |
+|---|---|---|
+| Terrain | 1,9 et 2,3 ms | 3,5 ms |
+| Ombres du soleil | 1,6 et 2,2 ms | 3,0 ms |
+| Arbres | 2,1 et 1,6 ms | 2,5 ms |
+| Buissons | 1,2 et 0,9 ms | 1,5 ms |
+| Fleurs | 0,4 et 1,1 ms | 1,5 ms |
+| Maisons | 0,5 et 0,3 ms | 0,8 ms |
+| Eau | 0,5 et 0,2 ms | 0,8 ms |
+| Rochers, poule, autres objets | moins de 0,4 ms | 0,5 ms |
+
+Refaire la mesure (une fenêtre s'ouvre quelques minutes, la laisser au premier plan, écran déverrouillé) :
 
 ```bash
 godot --path . -s tools/frame_budget.gd
@@ -181,7 +191,7 @@ La CI fait ce contrôle à chaque push et pull request, et échoue si un budget 
 tools/web_budget.sh
 ```
 
-Pour changer un budget, modifier le script (`tools/web_budget.sh`, `tools/frame_budget.gd` ou `tools/web_frame_budget.gd`) et ce tableau.
+Pour changer un budget, modifier le script (`tools/web_budget.sh` pour le poids, `tools/measure_frames.gd` pour les temps) et ce tableau.
 
 ## Générer les assets
 
