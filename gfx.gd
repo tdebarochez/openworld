@@ -4,8 +4,11 @@ extends Node
 ## called again at any time. What follows the hour, the season or the weather is set in _process.
 ## All textures are generated noise, projected in world space: the models have no UVs.
 
+const Water := preload("res://water.gd")
 # [key, label, default in Forward+, default in Compatibility (web), needs Forward+]
 const OPTIONS := [
+	["waves", "Vagues et écume", true, true, false],
+	["clouds", "Nuages volumétriques", false, false, false],  # doubles the frame time at 2560x1440 (M1 Pro)
 	["noise", "Bruit procédural", true, true, false],
 	["normal", "Relief des surfaces (normal maps)", true, false, false],
 	["roughness", "Rugosité variable", true, false, false],
@@ -32,7 +35,6 @@ const SURFACES := {
 const TRANSLUCENT := ["leaves", "ivy", "foliage", "blossom", "hen"]
 const BACKLIGHT := Color(0.4, 0.4, 0.4)  # share of the light coming through, times the leaf's own colour
 const SUN_SIZE := 0.6  # degrees (the real one is 0.53): shadows blur away from what casts them
-const WATER_TILES := 16.0  # wave texture repeats per zone (8 m each); whole, so it joins across zones
 const WATER_LAYER := 2  # visual layer bit of the water and the mist, which the mirror camera doesn't see
 const MIRROR_SCALE := 0.5  # of the window's resolution
 const SHUTTER := 1.0 / 90.0  # s of movement in the motion blur, whatever the frame rate
@@ -41,22 +43,24 @@ const MIRROR_SHADER := """
 shader_type spatial;
 render_mode unshaded, depth_draw_never, shadows_disabled;
 uniform sampler2D mirror : filter_linear, repeat_disable;
-uniform sampler2D waves : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform vec2 drift;
 uniform float ripple = 0.03;
 uniform float strength = 1.0;
-varying vec2 uv;
-void vertex() { uv = UV * 16.0; }  // WATER_TILES
+""" + Water.WAVES + Water.FOAM_CODE + Water.VERTEX_CODE + """
 void fragment() {
-	vec2 n = texture(waves, uv + drift).xy + texture(waves, uv * 0.5 - drift).xy - 1.0;
-	vec2 at = clamp(vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n * ripple, vec2(0.001), vec2(0.999));
+	vec2 uv = rest * 0.125;
+	vec2 n = texture(normal_texture, uv + drift).xy + texture(normal_texture, uv * 0.5 - drift).xy - 1.0;
+	float detail = 1.0 - smoothstep(25.0, 80.0, length(VERTEX));
+	vec4 s = surface(rest, 0.0, detail);
+	vec3 up = (VIEW_MATRIX * vec4(normalize(s.xyz), 0.0)).xyz;
+	n += s.xz * 1.5;
+	vec2 at =clamp(vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n * ripple, vec2(0.001), vec2(0.999));
 	vec3 c = texture(mirror, at).rgb;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	ALBEDO = OUTPUT_IS_SRGB ? c : pow(c, vec3(2.2));
 #else
 	ALBEDO = c;
 #endif
-	ALPHA = strength * (0.06 + 0.84 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0));
+	ALPHA = strength * (1.0 - foam_at(rest, s.w, detail)) * (0.06 + 0.84 * pow(1.0 - clamp(dot(up, VIEW), 0.0, 1.0), 3.0));
 }
 """
 
@@ -127,7 +131,6 @@ func setup() -> void:
 					translucent.append(mat)
 	world.terrain_mat.set_shader_parameter("bumps", bumps)
 	world.terrain_mat.set_shader_parameter("stains", stains)
-	world.water_mat.uv1_scale = Vector3(WATER_TILES, WATER_TILES, 1.0)
 	world.water_mat.normal_texture = bumps
 
 	motes = world.seasons._drifting([Color(1.0, 0.95, 0.7)], Vector2(0.025, 0.025), 220, 9.0, Vector3(0.06, 0.02, 0.03))
@@ -148,7 +151,8 @@ func setup() -> void:
 	mirror_mat.shader.code = MIRROR_SHADER
 	mirror_mat.render_priority = 1  # over the water itself
 	mirror_mat.set_shader_parameter("mirror", mirror.get_texture())
-	mirror_mat.set_shader_parameter("waves", bumps)
+	mirror_mat.set_shader_parameter("normal_texture", bumps)
+	mirror_mat.set_shader_parameter("rate", world.water_mat.get_shader_parameter("rate"))
 
 	if RenderingServer.get_rendering_device():
 		blur = preload("res://motion_blur.gd").new()
@@ -208,7 +212,9 @@ func _process(delta: float) -> void:
 	# Waves: the wind's, still under the ice.
 	if not winter:
 		_drift = (_drift + wx.wind * delta * 0.02).posmod(2.0)  # 2: a whole repeat of the half-scale waves too
-	world.water_mat.uv1_offset = Vector3(_drift.x, _drift.y, 0.0)
+	var strength: float = 1.0 + minf(maxf(wx.rain * 2.0, wx.overcast * 0.5), 1.0) if on.waves and not winter else 0.0
+	mirror_mat.set_shader_parameter("wave", world.water_mat.flow(delta, wx.wind, strength))
+	world.water_mat.drift = _drift
 	world.water_mat.normal_scale = 0.1 if winter else 0.35 + 0.4 * wx.rain
 	if blur:
 		blur.strength = minf(SHUTTER / maxf(delta, 1e-4), 1.0)

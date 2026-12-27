@@ -263,6 +263,16 @@ func _run() -> void:
 	assert(p.is_on_floor(), "no landing after the pitch")
 	assert(absf(p.pitch) < 0.05 and absf(p.tilt.rotation.x) < 0.05, "pitch not levelled after landing")
 
+	# Third person: the camera's tilt is the mouse's on the ground, and comes back to its place in flight.
+	p.set_view(p.View.THIRD)
+	p.arm.rotation.x = 0.4
+	await _frames(30)
+	assert(is_equal_approx(p.arm.rotation.x, 0.4), "the camera moved by itself on the ground")
+	p.global_position = spot + Vector3(0, 60, 0)
+	await _frames(120)
+	assert(p.move_state == &"glide" and absf(p.arm.rotation.x - p.THIRD_PITCH) < 0.05, "camera not back behind the hen: %f" % p.arm.rotation.x)
+	p.set_view(p.View.FIRST)
+
 	# After the pause menu (Escape twice: open, close) the mouse stays free (headless never reports it
 	# captured, like a browser refusing the capture) until a click takes it back.
 	for i in 2:

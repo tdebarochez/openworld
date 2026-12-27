@@ -234,6 +234,7 @@ var jobs := {}  # Vector2i -> {task: int, data: Dictionary} for zones being buil
 var threaded := OS.has_feature("threads")  # false in the web export (no-threads build)
 var noise := FastNoiseLite.new()
 var broad := FastNoiseLite.new()  # `noise` without its fine octaves: the hills' large shape (mountains)
+var erosion := preload("res://erosion.gd").new()  # ravines in the mountains, part of height()
 var seasons := preload("res://seasons.gd").new()
 var terrain_mat: ShaderMaterial = seasons.terrain_mat  # recolours the vertex colours per season
 var ground: Array = seasons.GROUND[seasons.Season.SUMMER]  # sand, rock, peak, grass, road: baked into the terrain
@@ -242,7 +243,9 @@ var lamp_color := seasons.colour("lamp")
 var daynight  # daynight.gd, made in _ready
 var weather  # weather.gd, same
 var gfx := preload("res://gfx.gd").new()  # graphics options
-var water_mat := StandardMaterial3D.new()
+var water_mat = preload("res://water.gd").new()  # untyped: dynamic (_get/_set) properties
+var water_near := PlaneMesh.new()  # fine enough for the waves; far zones' water is a flat quad
+var water_far := PlaneMesh.new()
 var mist := MeshInstance3D.new()  # full-screen morning mist (MIST_SHADER), shown by daynight.gd
 var mist_mat := ShaderMaterial.new()  # its uniforms: daynight.gd sets them every frame
 var species: Array[Mesh] = []  # indexed by kind * TREE_VARIANTS + variant
@@ -312,11 +315,15 @@ func _init() -> void:
 	broad.seed = noise.seed
 	broad.frequency = noise.frequency
 	broad.fractal_octaves = 2
+	erosion.world = self
 	seasons.world = self
 	add_child(seasons)
 	water_mat.albedo_color = Color(seasons.colour("water"), 0.75)
-	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_mat.roughness = 0.05
+	for m: PlaneMesh in [water_near, water_far]:
+		m.size = Vector2(ZONE_SIZE, ZONE_SIZE)
+		m.material = water_mat
+	water_near.subdivide_width = ZONE_SIZE - 1  # 1 m
+	water_near.subdivide_depth = ZONE_SIZE - 1
 	# Models from tools/make_trees.py and tools/make_rocks.py (Blender), base at origin.
 	for file in ["conifer", "oak", "birch"]:  # TreeKind order
 		for v in TREE_VARIANTS:
@@ -463,15 +470,32 @@ func _ready() -> void:
 
 
 func height(x: float, z: float) -> float:
-	var n := noise.get_noise_2d(x, z)
 	var hill := hilliness(x, z)
-	var h := lerpf(n * 6.0 + 4.0, n * 35.0 + 5.0, hill)  # plains (-1..9 m) → hills (±20 m)
-	# Mountains: the hills' broad crests raised by up to MOUNTAIN m, twice as high at the top. Only the
-	# large-scale shape is raised (wide massifs, slopes ~1.5x steeper, not 2x), and nothing where
-	# hilliness ≤ 0.2 or below the crests: plains, villages, lakes and shores stay as they were.
-	if hill > 0.2:
-		h += MOUNTAIN * smoothstep(0.2, 1.0, hill) * smoothstep(MOUNTAIN_FROM, MOUNTAIN_TOP, broad.get_noise_2d(x, z))
-	return h
+	var h := _hills(x, z, hill)
+	var up := _uplift(x, z, hill)
+	# Eroded mountains; it only moves what was raised, so everything below them stays as it was.
+	return h + up + clampf(erosion.at(x, z), -up, up) if up > 0.0 else h
+
+
+## height() without the erosion: the same outside the mountains (shores included). For the searches that
+## reach far (roads, landmarks), which would otherwise wait for the erosion of kilometres of mountains.
+func bare(x: float, z: float) -> float:
+	var hill := hilliness(x, z)
+	return _hills(x, z, hill) + _uplift(x, z, hill)
+
+
+func _hills(x: float, z: float, hill: float) -> float:
+	var n := noise.get_noise_2d(x, z)
+	return lerpf(n * 6.0 + 4.0, n * 35.0 + 5.0, hill)  # plains (-1..9 m) → hills (±20 m)
+
+
+## Mountains: the hills' broad crests raised by up to MOUNTAIN m, twice as high at the top. Only the
+## large-scale shape is raised (wide massifs, slopes ~1.5x steeper, not 2x), and nothing where
+## hilliness ≤ 0.2 or below the crests: plains, villages, lakes and shores stay as they were.
+func _uplift(x: float, z: float, hill: float) -> float:
+	if hill <= 0.2:
+		return 0.0
+	return MOUNTAIN * smoothstep(0.2, 1.0, hill) * smoothstep(MOUNTAIN_FROM, MOUNTAIN_TOP, broad.get_noise_2d(x, z))
 
 
 ## 0 = plain, 1 = hills. Very low frequency (regions of ~1 km), sampled far from the height noise.
@@ -480,8 +504,8 @@ func hilliness(x: float, z: float) -> float:
 
 
 ## Normal from the global field (not the mesh) so lighting matches across zone edges.
-func _normal(x: float, z: float) -> Vector3:
-	return Vector3(height(x - 1, z) - height(x + 1, z), 2.0, height(x, z - 1) - height(x, z + 1)).normalized()
+func _normal(x: float, z: float, ground: Callable = height) -> Vector3:
+	return Vector3(ground.call(x - 1, z) - ground.call(x + 1, z), 2.0, ground.call(x, z - 1) - ground.call(x, z + 1)).normalized()
 
 
 ## Tree placements in zone-local coords (origin on the ground), deterministic per seed + cell.
@@ -739,7 +763,7 @@ func _village(g: Vector2i) -> Dictionary:
 	var lake := false  # water within ~200 m: the name may end in "-sur-Lac"
 	for i in 16:
 		var q := c + Vector2.from_angle(TAU * i / 16.0) * (120.0 if i % 2 else 200.0)
-		lake = lake or height(q.x, q.y) < WATER_LEVEL
+		lake = lake or bare(q.x, q.y) < WATER_LEVEL
 	return {"centre": c, "houses": houses, "lamps": lamps, "props": props, "flowers": plants, "cats": cats,
 		"feature": feature, "square": square, "name": _place_name(site.seed, lake)}
 
@@ -848,7 +872,7 @@ func _road(a: Vector2i, b: Vector2i) -> PackedVector2Array:
 	for i in 17:
 		var t := i / 16.0
 		var p := p0.lerp(p1, t).lerp(p1.lerp(p2, t), t)  # quadratic Bézier
-		if height(p.x, p.y) < WATER_LEVEL + 0.5 or _normal(p.x, p.y).y < 0.85:  # water or steep slope
+		if bare(p.x, p.y) < WATER_LEVEL + 0.5 or _normal(p.x, p.y, bare).y < 0.85:  # water or steep slope
 			return PackedVector2Array()
 		out.append(p)
 	return out
@@ -876,11 +900,11 @@ func _cabin_site(g: Vector2i) -> Dictionary:
 		# Newton steps onto the shoreline (height = WATER_LEVEL) along the slope.
 		var grad := Vector2.ZERO
 		for j in 6:
-			grad = Vector2(height(s.x + 0.5, s.y) - height(s.x - 0.5, s.y), height(s.x, s.y + 0.5) - height(s.x, s.y - 0.5))
+			grad = Vector2(bare(s.x + 0.5, s.y) - bare(s.x - 0.5, s.y), bare(s.x, s.y + 0.5) - bare(s.x, s.y - 0.5))
 			if grad.length_squared() < 1e-4:
 				break
-			s -= (grad * (height(s.x, s.y) - WATER_LEVEL) / grad.length_squared()).limit_length(40.0)
-		if absf(height(s.x, s.y) - WATER_LEVEL) > 0.05 or grad.length_squared() < 1e-4 or not inner.has_point(s):
+			s -= (grad * (bare(s.x, s.y) - WATER_LEVEL) / grad.length_squared()).limit_length(40.0)
+		if absf(bare(s.x, s.y) - WATER_LEVEL) > 0.05 or grad.length_squared() < 1e-4 or not inner.has_point(s):
 			continue
 		var f := -grad.normalized()  # downhill, towards the water: the cabin's and pier's +Z
 		var r := Vector2(f.y, -f.x)  # their +X
@@ -1016,7 +1040,7 @@ func _tower_site(inner: Rect2, _rng: RandomNumberGenerator, roads: Array) -> Dic
 	for i in 14:
 		for j in 14:
 			var p := inner.position + (Vector2(i, j) + Vector2.ONE * 0.5) / 14.0 * inner.size
-			cands.append([height(p.x, p.y), p])
+			cands.append([bare(p.x, p.y), p])
 	cands.sort()
 	cands.reverse()
 	for cand in cands.slice(0, 24):
@@ -1094,11 +1118,11 @@ func _bridge_site(inner: Rect2, rng: RandomNumberGenerator, roads: Array) -> Dic
 		var p := inner.position + Vector2(rng.randf(), rng.randf()) * inner.size
 		var grad := Vector2.ZERO
 		for j in 6:  # Newton steps onto the shoreline, as in _cabin_site
-			grad = Vector2(height(p.x + 0.5, p.y) - height(p.x - 0.5, p.y), height(p.x, p.y + 0.5) - height(p.x, p.y - 0.5))
+			grad = Vector2(bare(p.x + 0.5, p.y) - bare(p.x - 0.5, p.y), bare(p.x, p.y + 0.5) - bare(p.x, p.y - 0.5))
 			if grad.length_squared() < 1e-4:
 				break
-			p -= (grad * (height(p.x, p.y) - WATER_LEVEL) / grad.length_squared()).limit_length(40.0)
-		if absf(height(p.x, p.y) - WATER_LEVEL) > 0.1 or grad.length_squared() < 1e-4:
+			p -= (grad * (bare(p.x, p.y) - WATER_LEVEL) / grad.length_squared()).limit_length(40.0)
+		if absf(bare(p.x, p.y) - WATER_LEVEL) > 0.1 or grad.length_squared() < 1e-4:
 			continue
 		var d := -grad.normalized()  # out over the water
 		var b := 2.0
@@ -1166,7 +1190,7 @@ func _highest_flat(inner: Rect2, rng: RandomNumberGenerator, roads: Array, kind:
 	var best_h := -INF
 	for i in 40:
 		var p := inner.position + Vector2(rng.randf(), rng.randf()) * inner.size
-		var h := height(p.x, p.y)
+		var h := bare(p.x, p.y)
 		if h <= best_h or h < WATER_LEVEL + 1.5 or forest(p.x, p.y) > LANDMARK_OPEN:
 			continue
 		var g := _ground_range(p, r)
@@ -1227,9 +1251,10 @@ func layout(cell: Vector2i) -> Dictionary:
 	for gx in range(lo.x, hi.x + 1):
 		for gz in range(lo.y, hi.y + 1):
 			var g := Vector2i(gx, gz)
-			var v := village(g)
-			if v.is_empty() or (v.centre - origin).abs().x > half + VILLAGE_REACH or (v.centre - origin).abs().y > half + VILLAGE_REACH:
+			var site := village_site(g)  # its houses only once it is known to be near
+			if site.is_empty() or (site.centre - origin).abs().x > half + VILLAGE_REACH or (site.centre - origin).abs().y > half + VILLAGE_REACH:
 				continue
+			var v := village(g)
 			_mark_village(mask, v, origin)
 			near.append_array(v.houses)
 			for hs in v.houses:
@@ -1595,8 +1620,9 @@ func _physics_process(_delta: float) -> void:
 	for cell in missing_cells_near(p):
 		var detail := wants_detail(p, cell)
 		if not threaded:  # no threads (web): one synchronous zone per frame
-			add_zone(cell, detail)
-			_update_hud()
+			if not erosion.warm(Vector2(cell) * ZONE_SIZE, ZONE_SIZE * 0.6):  # one simulation per frame first
+				add_zone(cell, detail)
+				_update_hud()
 			break
 		if jobs.size() >= MAX_JOBS:
 			break
@@ -1891,11 +1917,9 @@ func _attach_zone(d: Dictionary) -> void:
 			zone.add_child(mmi)
 
 	if d.min_h < WATER_LEVEL:
-		var plane := PlaneMesh.new()
-		plane.size = Vector2(ZONE_SIZE, ZONE_SIZE)
-		plane.material = water_mat
 		var water := MeshInstance3D.new()
-		water.mesh = plane
+		water.mesh = water_near if d.detail == Detail.FULL else water_far
+		water.extra_cull_margin = 1.0  # the waves
 		water.position.y = WATER_LEVEL
 		water.layers = gfx.WATER_LAYER
 		water.add_to_group(&"water")

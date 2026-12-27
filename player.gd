@@ -13,6 +13,8 @@ const SWIM_UP := 3.0
 const FLOAT_DEPTH := 0.3  # body centre this far under the surface → eyes 0.4 m above it
 const MOUSE_SENS := 0.003
 const THIRD_DIST := 5.0  # m behind the head; the spring arm pulls in when terrain or a house is in the way
+const THIRD_PITCH := -0.35  # rad, the arm's tilt at start and in flight
+const FLIGHT_VIEW_EASE := 3.0  # 1/s back to it when gliding (95 % in 1 s)
 # Isometric view: orthographic camera looking down 35.26° (true isometric) from the north-east-ish.
 const ISO_PITCH := -0.6155  # -atan(1/sqrt(2))
 const ISO_YAW := PI / 4.0
@@ -79,7 +81,7 @@ func _ready() -> void:
 	add_child(camera)
 	add_child(sfx)
 	arm.position.y = 0.7
-	arm.rotation.x = -0.35
+	arm.rotation.x = THIRD_PITCH
 	arm.spring_length = THIRD_DIST
 	arm.margin = 0.3
 	arm.add_excluded_object(get_rid())
@@ -251,6 +253,9 @@ func _physics_process(delta: float) -> void:
 	if not gliding:  # next glide starts level-ish
 		pitch = move_toward(pitch, 0.0, 1.5 * delta)
 	tilt.rotation.x = lerpf(tilt.rotation.x, pitch if gliding else 0.0, 1.0 - exp(-PITCH_EASE * delta))
+	# In flight the mouse steers the hen, not the arm: wherever it was left, the camera eases back behind her.
+	if gliding and view == View.THIRD:
+		arm.rotation.x = lerpf(arm.rotation.x, THIRD_PITCH, 1.0 - exp(-FLIGHT_VIEW_EASE * delta))
 	was_gliding = gliding
 	_animate()
 

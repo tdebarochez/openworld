@@ -9,6 +9,7 @@ var frames := 0
 
 
 func _initialize() -> void:
+	preload("res://menu.gd").path = "user://test_daynight.cfg"  # the default options, not the player's
 	w = load("res://main.tscn").instantiate()
 	root.add_child(w)
 

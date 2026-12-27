@@ -144,7 +144,9 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `daynight.gd` | Heure du jour, soleil, lune, ciel, étoiles, étalonnage des couleurs |
 | `seasons.gd` | Saisons : couleurs, feuillage, neige, fleurs |
 | `weather.gd` | Météo, pluie, neige, orages |
-| `clouds.gd` | Nuages |
+| `erosion.gd` | Érosion hydraulique des montagnes : ravines et vallées |
+| `water.gd` | Eau des lacs : vagues de Gerstner, écume sur les crêtes |
+| `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |
 | `life.gd` | Vie des villages : fumée, fenêtres, linge, forges, troupeaux |
 | `ambience.gd` | Sons d'ambiance selon le lieu |
 | `birds.gd` | Oiseaux |
