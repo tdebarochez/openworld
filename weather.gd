@@ -25,6 +25,8 @@ const STORM_FAR := 30000.0  # m: a cumulonimbus grows and comes closer as its am
 const STORM_BASE := 6000.0  # m, radius of its dark base: rain and close lightning under it
 const LIGHTNING_MIN := 0.3  # cumulonimbus amount (tower built) from which it strikes
 const SOUND := 343.0  # m/s
+const Variants := preload("res://variants.gd")
+const Bed := preload("res://bed.gd")
 const DAMP_HOURS := 8
 # Scenarios: weights by season (summer, autumn, winter, spring), then keys {genus: amount}.
 const SCENARIOS := [
@@ -63,7 +65,11 @@ var thunder := []  # pending [seconds left, distance m]
 var rng := RandomNumberGenerator.new()
 var next_strike := 5.0
 var rain_fx: CPUParticles3D
-var thunder_player := AudioStreamPlayer.new()
+var thunder_players: Array[AudioStreamPlayer] = [AudioStreamPlayer.new(), AudioStreamPlayer.new(), AudioStreamPlayer.new()]  # in turn: rolls overlap
+var claps := Variants.new("thunder_near", 3)
+var rolls := Variants.new("thunder_far", 3)
+var drizzle := Bed.new(preload("res://assets/sounds/rain_light.wav"), -9.0, 2.0)  # single drops…
+var downpour := Bed.new(preload("res://assets/sounds/rain_heavy.wav"), -9.0, 2.0)  # …and the roar of heavy rain, over them
 var label := ""  # HUD text
 
 
@@ -71,7 +77,8 @@ func _ready() -> void:
 	rng.seed = SEED
 	_setup_rain()
 	world.player.add_child(rain_fx)
-	add_child(thunder_player)
+	for p in thunder_players + [drizzle, downpour]:
+		add_child(p)
 	_process(0.0)
 
 
@@ -172,6 +179,9 @@ func _precipitate() -> void:
 		rain_fx.amount = drops
 	# The iso camera is 100 m away: thicker streaks, or they fall between the pixels.
 	rain_fx.mesh.size = Vector2(0.12, 1.2) if world.player.view == world.player.View.ISO else Vector2(0.02, 0.6)
+	var heard := 0.0 if winter() else rain  # snow falls without a sound
+	drizzle.want = smoothstep(0.05, 0.45, heard)
+	downpour.want = smoothstep(0.35, 1.0, heard)
 	for pair in [[snow, falling and winter()], [rain_fx, falling and not winter()]]:
 		if pair[0].emitting != pair[1]:
 			pair[0].emitting = pair[1]
@@ -195,11 +205,12 @@ func _lightning(delta: float, cam: Vector3) -> void:
 		thunder[i][0] -= delta
 		if thunder[i][0] <= 0.0:
 			var d: float = thunder[i][1]
-			thunder_player.stream = preload("res://assets/sounds/thunder_near.wav") if d < 3000.0 \
-				else preload("res://assets/sounds/thunder_far.wav")
-			thunder_player.volume_db = -2.0 - d / 600.0
-			thunder_player.pitch_scale = rng.randf_range(0.9, 1.1)
-			thunder_player.play()
+			var player: AudioStreamPlayer = thunder_players.pop_front()
+			thunder_players.append(player)
+			player.stream = (claps if d < 3000.0 else rolls).next()
+			player.volume_db = -2.0 - d / 600.0
+			player.pitch_scale = rng.randf_range(0.9, 1.1)
+			player.play()
 			thunder.remove_at(i)
 
 

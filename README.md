@@ -26,6 +26,7 @@ Le monde se génère au fil des déplacements : prairies, forêts, rivières, la
   - des nuages répartis en trois couches, de la pluie, de la neige et des orages ;
   - de la brume au fond des vallées le matin.
 - **La poule** : elle marche, court, nage, bat des ailes en l'air et plane.
+- **Les bruitages** : des pas différents sur l'herbe, la neige, le sable, le bois et la pierre ; l'eau quand la poule y tombe et y nage, le vent quand elle plane ; la pluie, fine ou battante, et le tonnerre. Chaque son bref a plusieurs variantes.
 - **Les vues** : première personne, troisième personne et vue isométrique. Une carte montre la région autour du joueur.
 
 ## Commandes
@@ -179,10 +180,10 @@ La CI ne la lance pas non plus.
 | Données du jeu (`index.pck`) | Mesuré | Budget |
 |---|---|---|
 | Textures | 2,67 Mo | 28 Mo |
-| Sons | 2,64 Mo | 12 Mo |
+| Sons | 6,99 Mo | 12 Mo |
 | Modèles | 1,89 Mo | 9 Mo |
-| Code et reste | 0,28 Mo | 1 Mo |
-| **Total** | **7,48 Mo** | **50 Mo** |
+| Code et reste | 0,31 Mo | 1 Mo |
+| **Total** | **11,86 Mo** | **50 Mo** |
 
 S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
 
@@ -249,6 +250,8 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |
 | `life.gd` | Vie des villages : fumée, fenêtres, linge, forges, troupeaux |
 | `ambience.gd` | Sons d'ambiance selon le lieu |
+| `bed.gd` | Son de fond continu (pluie, vent), sans coupure sur le web |
+| `variants.gd` | Variantes d'un même son, jamais deux fois la même de suite |
 | `birds.gd` | Oiseaux |
 | `audio.gd` | Musique et sons du joueur |
 | `map.gd` | Carte |
