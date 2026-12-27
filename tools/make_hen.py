@@ -75,7 +75,7 @@ def faces_of(verts):
     return {f for v in verts for f in v.link_faces}
 
 
-REPEAT = 0.42  # m, a repeat of assets/photos/feathers.jpg (photo.gd's "hen"): feathers 7 cm wide
+REPEAT = 0.84  # m, a repeat of assets/photos/feathers.jpg (photo.gd's "hen"): feathers 14 cm wide
 BARE = (0.5576, 0.4014)  # its calmest texel, printed by tools/make_feathers.py: beak, comb, legs, eyes
 
 

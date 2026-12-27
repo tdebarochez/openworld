@@ -15,7 +15,7 @@ const PARTS := {
 	"foliage": ["leaves", 0.5], "blossom": ["cloth", 0.2], "heart": ["fur", 0.15], "ash": ["rock", 1.0],
 	"cloth": ["cloth", 0.6], "awning": ["cloth", 0.6], "stripe": ["cloth", 0.6], "rope": ["cloth", 0.2],
 	"produce": ["leaves", 0.5], "metal": ["metal", 1.0], "bell": ["metal", 1.0], "ink": ["metal", 1.0],
-	"soil": ["moss", 0.7], "hen": ["feathers", 0.42]}  # 0.42: REPEAT in tools/make_hen.py
+	"soil": ["moss", 0.7], "hen": ["feathers", 0.84]}  # 0.84: REPEAT in tools/make_hen.py
 # Laid by the model's UVs, in metres: along each beam (grain() in tools/make_houses.py), down the hen's plumage.
 const BY_UV := ["planks", "feathers"]
 const NATURAL := ["rock", "stones", "campfire"]  # models whose "stone" is bare rock, not masonry
