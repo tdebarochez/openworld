@@ -106,6 +106,59 @@ Chaque test est un script autonome qui affiche une ligne `… OK` en cas de succ
 
    Le script signale chaque test en échec (un `assert` raté bloque Godot au lieu de le quitter, d'où un délai maximal par test). La CI GitHub Actions (`.github/workflows/tests.yml`) le lance à chaque push et pull request.
 
+## Budgets
+
+### Temps de rendu
+
+Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560×1440, dans un village, avec les options graphiques par défaut et les textures photo.
+
+| Élément | Mesuré | Budget |
+|---|---|---|
+| Terrain | 3,0 ms | 3,5 ms |
+| Ombres du soleil | 2,1 ms | 3,0 ms |
+| dont option « Ombres douces » | 1,5 ms | 2,2 ms |
+| Occlusion ambiante | 1,6 ms | 2,2 ms |
+| Lumière à travers les feuilles | 1,5 ms | 2,2 ms |
+| Arbres | 1,4 ms | 1,8 ms |
+| Buissons | 0,7 ms | 0,8 ms |
+| Fleurs | 0,5 ms | 0,8 ms |
+| Textures photo | 0,3 ms | 0,5 ms |
+| Poule | 0,3 ms | 0,5 ms |
+| Maisons | 0,1 ms | 0,5 ms |
+| Autres objets | 0,1 ms | 0,5 ms |
+| Rochers, eau, chaque autre option | moins de 0,2 ms | 0,3 ms |
+| **Image entière** | **14,1 ms** | **16,7 ms** |
+
+Le coût d'un élément est le temps gagné quand on le retire. Ces coûts se recoupent (un arbre projette aussi une ombre) : leur somme ne donne pas le total. D'une mesure à l'autre, une ligne varie d'environ 0,4 ms : refaire la mesure avant de conclure à un petit dépassement. Le lac n'est pas dans le champ, l'eau y coûte donc plus cher. Les options désactivées par défaut (nuages volumétriques, reflets sur l'eau, flou de mouvement) et la version web ne sont pas mesurées.
+
+Refaire la mesure (une fenêtre s'ouvre environ une minute, la laisser au premier plan) :
+
+```bash
+godot --path . -s tools/frame_budget.gd
+```
+
+La CI ne la lance pas : elle n'a pas de carte graphique.
+
+### Poids de la version web
+
+| Données du jeu (`index.pck`) | Mesuré | Budget |
+|---|---|---|
+| Textures | 2,67 Mo | 2,9 Mo |
+| Sons | 2,64 Mo | 2,7 Mo |
+| Modèles | 1,89 Mo | 2,0 Mo |
+| Code et reste | 0,28 Mo | 0,4 Mo |
+| **Total** | **7,48 Mo** | **8,0 Mo** |
+
+S'y ajoute le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
+
+La CI fait ce contrôle à chaque push et pull request, et échoue si un budget est dépassé. En local :
+
+```bash
+tools/web_budget.sh
+```
+
+Pour changer un budget, modifier le script (`tools/web_budget.sh` ou `tools/frame_budget.gd`) et ce tableau.
+
 ## Générer les assets
 
 Les modèles 3D sont produits par des scripts Blender déterministes : les relancer redonne exactement les mêmes fichiers. Toutes les couleurs viennent d'une palette commune, `assets/palette.json`.
@@ -128,7 +181,19 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
    python3 tools/make_chirps.py
    ```
 
-4. Réimporter ensuite les assets dans Godot :
+4. Régénérer les textures photo, avec ImageMagick, depuis les archives `1K-JPG` d'[ambientCG](https://ambientcg.com) (licence CC0) décompressées, un dossier par texture (leurs noms sont dans le script) :
+
+   ```bash
+   tools/make_photos.sh dossier_des_archives
+   ```
+
+5. Redessiner la texture de plumes, la seule qui ne vienne pas d'une photo (il faut `numpy` et `Pillow`) :
+
+   ```bash
+   python3 tools/make_feathers.py
+   ```
+
+6. Réimporter ensuite les assets dans Godot :
 
    ```bash
    godot --headless --path . --import
@@ -153,6 +218,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `audio.gd` | Musique et sons du joueur |
 | `map.gd` | Carte |
 | `menu.gd` | Menu pause, configuration des touches, options graphiques, réglages sauvegardés |
+| `photo.gd` | Textures photo (option graphique), projetées sur chaque matière et teintées par la palette |
 | `gfx.gd` | Options graphiques : bruit, relief, rugosité, ciel HDR, ombres douces, reflets sur l'eau, lumière dans les feuilles, pollen et lucioles… |
 | `motion_blur.gd` | Flou de mouvement (ordinateur seulement) |
 | `credits.gd` | Écran des licences |

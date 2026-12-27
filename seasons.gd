@@ -4,6 +4,7 @@ extends Node
 ## leaf/water materials, per-tree instance colours of loaded zones, and sun/sky/fog.
 ## Zones attached later pick up the current season through leaf_color().
 
+const Photo := preload("res://photo.gd")
 enum Season { SUMMER, AUTUMN, WINTER, SPRING }
 const NAMES := ["Été", "Automne", "Hiver", "Printemps"]
 
@@ -60,6 +61,14 @@ uniform bool normal_on = false;
 uniform bool roughness_on = false;
 uniform sampler2D bumps : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D stains : filter_linear_mipmap_anisotropic, repeat_enable;
+// gfx.gd's "photo" option (photo.gd): layers grass, sand, rock, snow; x, y of the normal and roughness.
+uniform bool photo_on = false;
+uniform bool winter = false;
+uniform sampler2DArray photos : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray photo_bumps : filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec4 layers;  // share of each
+varying vec3 at;  // world
+varying vec3 wn;  // world normal
 varying float rock;
 varying vec3 col;
 varying vec3 lo;  // the meadow pair, lit like col
@@ -101,7 +110,51 @@ void vertex() {
 	col = linear(col * tint);
 	lo = linear(meadow[0] * tint);
 	hi = linear(meadow[1] * tint);
-	wxz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wxz = at.xz;
+	wn = NORMAL;
+	layers = vec4(0.0);
+	layers[k == 1 ? 2 : (k == 2 || (winter && k != 4) ? 3 : (k == 3 ? 0 : 1))] = 1.0;
+}
+// Adds `share` of a layer seen along one axis: its colour, its bumps (`right`, `up`: the picture's axes
+// in the world) and its roughness. Explicit gradients: the calls are behind conditions.
+void lay(float layer, vec2 uv, vec2 dx, vec2 dy, float share, vec3 right, vec3 up, inout vec3 c, inout vec3 bump, inout float rough) {
+	vec3 b = textureGrad(photo_bumps, vec3(uv, layer), dx, dy).xyz;
+	c += textureGrad(photos, vec3(uv, layer), dx, dy).rgb * share;
+	bump += (right * (b.x * 2.0 - 1.0) + up * (b.y * 2.0 - 1.0)) * share;
+	rough += b.z * share;
+}
+void ground_photo(inout vec3 albedo, inout vec3 normal, inout float rough, mat4 view) {
+	vec3 c = vec3(0.0);
+	vec3 bump = vec3(0.0);
+	float r = 0.0;
+	vec3 dx = dFdx(at);
+	vec3 dy = dFdy(at);
+	const vec3 X = vec3(1.0, 0.0, 0.0);
+	const vec3 Y = vec3(0.0, 1.0, 0.0);
+	const vec3 Z = vec3(0.0, 0.0, 1.0);
+	for (int i = 0; i < 4; i++) {
+		if (layers[i] < 0.01) continue;
+		if (i == 2) {  // rock: cliffs too, so seen along the three axes
+			const float K = 1.0 / 6.0;
+			vec3 w = pow(abs(wn), vec3(4.0));
+			w *= layers[i] / (w.x + w.y + w.z);
+			vec3 p = at * vec3(K, -K, K);
+			vec3 px = dx * vec3(K, -K, K);
+			vec3 py = dy * vec3(K, -K, K);
+			if (w.y > 0.01) lay(2.0, p.xz, px.xz, py.xz, w.y, X, -Z, c, bump, r);
+			if (w.x > 0.01) lay(2.0, p.zy, px.zy, py.zy, w.x, Z, Y, c, bump, r);
+			if (w.z > 0.01) lay(2.0, p.xy, px.xy, py.xy, w.z, X, Y, c, bump, r);
+		} else {  // two sizes that never line up, so the repeats don't show
+			const float K = 1.0 / 2.5;
+			const float L = 1.0 / 9.7;
+			lay(float(i), wxz * K, dx.xz * K, dy.xz * K, layers[i] * 0.65, X, -Z, c, bump, r);
+			lay(float(i), wxz.yx * L, dx.zx * L, dy.zx * L, layers[i] * 0.35, Z, -X, c, bump, r);
+		}
+	}
+	albedo *= c * (OUTPUT_IS_SRGB ? 1.517 : 2.5);  // 1 / photo.gd's MEAN
+	normal = normalize(normal + (view * vec4(bump, 0.0)).xyz);
+	rough = r;
 }
 void fragment() {
 	ALBEDO = col;
@@ -109,13 +162,21 @@ void fragment() {
 		float n = 0.55 * octave(wxz * (1.0 / 10.0)) + 0.45 * octave(wxz * (1.0 / 3.0) + 37.0);
 		n = smoothstep(-0.45, 0.45, n) * 2.0 - 1.0;  // soft-edged dabs rather than a mushy gradient
 		ALBEDO = mix(col, n > 0.0 ? hi : lo, abs(n) * PATCHES * grass) * (1.0 + 0.05 * n * grass);
-		ALBEDO *= 1.0 + 0.1 * octave(wxz * 2.0) + 0.12 * octave(wxz * 9.0);  // clods, then blades and grit
+		if (!photo_on) ALBEDO *= 1.0 + 0.1 * octave(wxz * 2.0) + 0.12 * octave(wxz * 9.0);  // clods, then blades and grit
 	}
-	if (normal_on) {  // two scales that never line up, so the tiling doesn't show
+	if (photo_on) {
+		vec3 c = ALBEDO;
+		vec3 n = NORMAL;
+		float r = 1.0;
+		ground_photo(c, n, r, VIEW_MATRIX);
+		ALBEDO = c;
+		NORMAL = n;
+		ROUGHNESS = 0.75 + 0.25 * r;  // the blades' own gloss, over a whole field, reads as wet
+	} else if (normal_on) {  // two scales that never line up, so the tiling doesn't show
 		vec2 b = texture(bumps, wxz * (1.0 / 2.5)).xy + texture(bumps, wxz.yx * (1.0 / 11.0)).xy - 1.0;
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(b.x, 0.0, b.y, 0.0)).xyz * (0.6 + 0.7 * rock));
 	}
-	if (roughness_on) {
+	if (roughness_on && !photo_on) {
 		ROUGHNESS = mix(0.95, 0.75, rock) - 0.9 * (1.0 - texture(stains, wxz * (1.0 / 4.0)).r);
 	}
 }
@@ -128,14 +189,17 @@ render_mode cull_disabled;
 uniform vec3 leaf : source_color;
 uniform vec3 snow : source_color;
 varying float up;
+""" + Photo.CODE + """
 void vertex() {
+	photo_p = VERTEX;
+	photo_n = NORMAL;
 	up = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
 	if (!OUTPUT_IS_SRGB) {  // baked shading × instance colour, sRGB like StandardMaterial3D's
 		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));
 	}
 }
 void fragment() {
-	ALBEDO = mix(leaf * COLOR.rgb, snow, smoothstep(0.3, 0.7, up));
+	ALBEDO = mix(leaf * COLOR.rgb * photo(photo_p, photo_n), snow, smoothstep(0.3, 0.7, up));
 	ROUGHNESS = 0.9;
 }
 """
@@ -233,9 +297,9 @@ func set_season(s: Season) -> void:
 		if leaf_kind(meshes[model]) == world.TreeKind.CONIFER:
 			meshes[model].surface_set_material(1, snowy_mats[model] if winter else leaf_mats[model])
 		else:  # deciduous: instance colour carries the whole colour (and alpha = leafless in winter)
-			leaf_mats[model].albedo_color = leaf_albedo[model] if s == Season.SUMMER else Color.WHITE
 			leaf_mats[model].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if winter \
 				else BaseMaterial3D.TRANSPARENCY_DISABLED
+	tint_leaves()
 	for zone: Node3D in world.zones.values():
 		for mmi in zone.get_children():
 			for key in ["trees", "bushes"]:
@@ -251,6 +315,16 @@ func set_season(s: Season) -> void:
 		pair[0].emitting = s == pair[1]
 		pair[0].visible = s == pair[1]
 	world._update_hud()
+
+
+## The leaves materials' own colour: white out of summer for deciduous models (see set_season), brighter
+## under gfx.gd's photo textures.
+func tint_leaves() -> void:
+	var meshes: Array = world.species + world.bush_meshes
+	for k in leaf_mats.size():
+		var kept: bool = season == Season.SUMMER or leaf_kind(meshes[k]) == world.TreeKind.CONIFER
+		var c := leaf_albedo[k] if kept else Color.WHITE
+		leaf_mats[k].albedo_color = Photo.gain(c) if world.gfx.on.get("photo") else c
 
 
 ## Meshes whose surface 1 is a roof that snows: houses, then cabins (not their piers), then landmarks.
@@ -316,6 +390,7 @@ func is_blooming(kind: int) -> bool:
 
 
 func _set_ground() -> void:
+	terrain_mat.set_shader_parameter("winter", season == Season.WINTER)
 	for p in [["to", GROUND], ["meadow", MEADOW]]:
 		var v := PackedVector3Array()
 		for c: Color in p[1][season]:

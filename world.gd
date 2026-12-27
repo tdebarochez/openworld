@@ -2,6 +2,7 @@ extends Node3D
 ## Open world made of square terrain zones, streamed in around the player (built on worker threads).
 ## Heights come from one global noise field, so adjacent zones always join seamlessly.
 
+const Photo := preload("res://photo.gd")
 const ZONE_SIZE := 128  # metres per side; 1 m grid so HeightMapShape3D needs no scaling
 const WATER_LEVEL := 0.0
 const MOUNTAIN := 34.0  # m added on the highest hills (height()): ~65 m summits instead of ~32
@@ -138,7 +139,10 @@ const CAT_SLIDE := 0.45  # m a cat sits at most from the middle of the bench, al
 const CAT_SHADER := """
 shader_type spatial;
 uniform float sway = 0.35;  // rad at the tip
+""" + Photo.CODE + """
 void vertex() {
+	photo_p = VERTEX;
+	photo_n = NORMAL;
 	float t = TIME * 1.4 + dot(MODEL_MATRIX[3].xz, vec2(1.3, 2.1));
 	float a = COLOR.a * sway * (sin(t) + 0.3 * sin(t * 2.7 + 1.0));
 	mat2 r = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
@@ -149,7 +153,7 @@ void vertex() {
 	}
 }
 void fragment() {
-	ALBEDO = COLOR.rgb;
+	ALBEDO = COLOR.rgb * photo(photo_p, photo_n);
 	ROUGHNESS = 0.9;
 }
 """
@@ -178,7 +182,10 @@ const SAILS_SHADER := """
 shader_type spatial;
 uniform vec3 albedo : source_color;
 uniform float speed = 0.45;  // rad/s
+""" + Photo.CODE + """
 void vertex() {
+	photo_p = vec3(UV, 0.0);  // along each lath (grain() in tools/make_houses.py)
+	photo_n = vec3(0.0, 0.0, 1.0);
 	float a = TIME * speed + dot(MODEL_MATRIX[3].xz, vec2(0.37, 0.51));
 	mat2 r = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
 	VERTEX.xy = r * VERTEX.xy;
@@ -188,7 +195,7 @@ void vertex() {
 	}
 }
 void fragment() {
-	ALBEDO = albedo * COLOR.rgb;
+	ALBEDO = albedo * COLOR.rgb * photo(photo_p, photo_n);
 	ROUGHNESS = 0.9;
 }
 """
@@ -374,6 +381,7 @@ func _init() -> void:
 		var mat := ShaderMaterial.new()
 		mat.shader = Shader.new()
 		mat.shader.code = SAILS_SHADER
+		mat.resource_name = sails.surface_get_material(s).resource_name
 		mat.set_shader_parameter("albedo", (sails.surface_get_material(s) as StandardMaterial3D).albedo_color)
 		sails.surface_set_material(s, mat)
 	for file in FEATURE_FILES:
@@ -1474,6 +1482,7 @@ func missing_cells_near(p: Vector3) -> Array[Vector2i]:
 ## Street lamp model: lamp_meshes[0] = pole and cap (dark metal), [1] = lantern (`lamp_glass`).
 func _make_lamp() -> void:
 	var metal := StandardMaterial3D.new()
+	metal.resource_name = "metal"
 	metal.albedo_color = seasons.colour("ink")
 	metal.roughness = 0.6
 	lamp_glass.albedo_color = seasons.colour("cream")
@@ -1520,6 +1529,7 @@ func _make_props() -> void:
 	var mats := []
 	for c in ["bark", "stone", "ink"]:  # wood, stone, soil
 		var m := StandardMaterial3D.new()
+		m.resource_name = {"bark": "bench", "stone": "trim", "ink": "soil"}[c]  # photo.gd's PARTS
 		m.albedo_color = seasons.colour(c)
 		m.roughness = 0.9
 		mats.append(m)

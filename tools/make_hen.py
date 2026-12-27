@@ -75,13 +75,31 @@ def faces_of(verts):
     return {f for v in verts for f in v.link_faces}
 
 
-def blob(bm, c, r, bone, mat=FEATHER, segs=10, rings=6, basis=Matrix.Identity(3), smooth=True):
-    """Low-poly ellipsoid at `c`, half-extents `r` along the columns of `basis`."""
+REPEAT = 0.42  # m, a repeat of assets/photos/feathers.jpg (photo.gd's "hen"): feathers 7 cm wide
+BARE = (0.5576, 0.4014)  # its calmest texel, printed by tools/make_feathers.py: beak, comb, legs, eyes
+
+
+def blob(bm, c, r, bone, mat=FEATHER, segs=10, rings=6, basis=Matrix.Identity(3), smooth=True, flow=(0, 0, 1), long=1.0):
+    """Low-poly ellipsoid at `c`, half-extents `r` along the columns of `basis`. Its feathers point to `flow`
+    (in `basis`), `long` times their usual length."""
     m = Matrix.Translation(c) @ basis.to_4x4() @ Matrix.Diagonal((*r, 1))
     verts = bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=rings, radius=1.0, matrix=m)["verts"]
+    uv = bm.loops.layers.uv.verify()
+    back, d = m.inverted(), Vector(flow).normalized()
+    e1 = d.orthogonal().normalized()
+    e2 = d.cross(e1)
+    size = sum(r) / 3
+    turns = max(1, round(2 * math.pi * size / REPEAT))  # whole repeats round it: no seam
     for f in faces_of(verts):
         f.material_index = mat
         f.smooth = smooth
+        dirs = [(back @ loop.vert.co).normalized() for loop in f.loops]
+        flat = [Vector((q.dot(e1), q.dot(e2))) for q in dirs]
+        mid = sum(flat, Vector((0, 0)))
+        mid = math.atan2(mid.y, mid.x)
+        for loop, q, p in zip(f.loops, dirs, flat):
+            a = math.remainder(math.atan2(p.y, p.x) - mid, 2 * math.pi) if p.length > 0.01 else 0.0  # 0: a pole
+            loop[uv].uv = ((mid + a) / (2 * math.pi) * turns * REPEAT, math.acos(max(-1, min(1, q.dot(d)))) * size / long)
     skin(bm, verts, {bone: 1.0})
     return verts
 
@@ -125,9 +143,13 @@ def wing(bm, s, n):
     k = len(top)
     faces = [bm.faces.new(top), bm.faces.new(bot[::-1])]
     faces += [bm.faces.new((top[i], bot[i], bot[(i + 1) % k], top[(i + 1) % k])) for i in range(k)]
+    uv = bm.loops.layers.uv.verify()
     for f in faces:
         f.material_index = WING
         f.smooth = False
+        for loop in f.loops:  # long quills, lying back and a little outwards
+            x, y = abs(loop.vert.co.x), loop.vert.co.y
+            loop[uv].uv = ((x + 0.35 * y) * s, (y - 0.35 * x) / 3)
 
     def w(v):
         h = min(max((abs(v.co.x) - WRIST[0] + 0.07) / 0.14, 0.0), 1.0)
@@ -139,13 +161,14 @@ def wing(bm, s, n):
 def build_mesh():
     bm = bmesh.new()
     bm.verts.layers.deform.verify()  # before any vertex: adding a layer invalidates them
+    uv = bm.loops.layers.uv.new("UVMap")
     # Body: an egg whose rear rises towards the tail.
-    body = blob(bm, (0, -0.04, 0.84), (0.42, 0.52, 0.42), "body", segs=14, rings=9)
+    body = blob(bm, (0, -0.04, 0.84), (0.42, 0.52, 0.42), "body", segs=14, rings=9, flow=(0, -1, -0.15))
     for v in body:
         v.co.z += 0.16 * max(-(v.co.y + 0.04) / 0.52, 0) ** 2
-    blob(bm, (0, 0.25, 1.20), (0.22, 0.21, 0.27), "neck", segs=10, rings=6)
+    blob(bm, (0, 0.25, 1.20), (0.22, 0.21, 0.27), "neck", segs=10, rings=6, flow=(0, -0.3, -1), long=1.5)
     hc, hr = Vector((0, 0.36, 1.50)), (0.2, 0.22, 0.2)
-    blob(bm, hc, hr, "head", segs=12, rings=8)
+    blob(bm, hc, hr, "head", segs=12, rings=8, flow=(0, -1, -0.6), long=0.7)
     for c, r in (((0, 0.45, 1.70), (0.035, 0.055, 0.055)), ((0, 0.36, 1.745), (0.04, 0.07, 0.07)),
                  ((0, 0.26, 1.715), (0.035, 0.06, 0.06))):
         blob(bm, c, r, "head", COMB, 8, 5)
@@ -164,10 +187,10 @@ def build_mesh():
         d = Vector((a * 0.17, -0.55, 0.85 - 0.06 * abs(a)))
         length = 0.38 - 0.035 * abs(a)
         blob(bm, Vector((a * 0.03, -0.40, 1.04)) + d.normalized() * length * 0.5, (0.10, 0.035, length * 0.5),
-             "tail", WING, 8, 5, facing(d))
+             "tail", WING, 8, 5, facing(d), long=3)
     for s, n in SIDES:
         wing(bm, s, n)
-        blob(bm, xs((0.18, 0.06, 0.50), s), (0.12, 0.14, 0.13), f"thigh_{n}", segs=8, rings=5)  # feathered thigh
+        blob(bm, xs((0.18, 0.06, 0.50), s), (0.12, 0.14, 0.13), f"thigh_{n}", segs=8, rings=5, flow=(0, -0.3, -1))  # feathered thigh
         a = xs(ANKLE, s)
         piped(bm, [xs(KNEE, s) + Vector((0, 0, 0.04)), a], [0.042, 0.036], 6, f"shin_{n}", BEAK)
         blob(bm, a, (0.045, 0.045, 0.045), f"foot_{n}", BEAK, 6, 4)
@@ -187,6 +210,8 @@ def build_mesh():
     for f in bm.faces:
         for loop in f.loops:
             loop[col] = (*(loop[col][0] * c for c in paint[f.material_index]), 1.0)
+            if f.material_index in (COMB, BEAK, EYE):
+                loop[uv].uv = (BARE[0] * REPEAT, 1 - BARE[1] * REPEAT)  # glTF's V runs down from 1
         f.material_index = 0
     mesh = bpy.data.meshes.new("hen")
     bm.to_mesh(mesh)
