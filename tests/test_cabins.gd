@@ -94,6 +94,17 @@ func _check_sites() -> bool:
 	w.add_zone(cell, w.Detail.LIGHT)
 	var shown: bool = w.zones[cell].get_children().any(func(n): return n is MultiMeshInstance3D and n.multimesh.mesh == w.cabin_meshes[site.kind])
 	assert(shown, "cabin missing from a light zone")
+	# Piers are cut at the water: their feet are drawn, but not in the mirror, which only has the rest.
+	for k in w.CABIN_KINDS:
+		var top: AABB = w.cabin_meshes[w.CABIN_KINDS + k].get_aabb()
+		var feet: AABB = w.pier_feet[k].get_aabb()
+		var whole: AABB = w.cabin_boxes[w.CABIN_KINDS + k]
+		assert(absf(top.position.y) < 1e-3 and absf(feet.end.y) < 1e-3, "pier not cut at the water")
+		assert(top.merge(feet).grow(1e-3).encloses(whole), "pier part lost in the cut")
+	var pier_cell: Vector2i = w.cell_of(site.pier[0])
+	w.add_zone(pier_cell, w.Detail.LIGHT)
+	var feet_shown: Array = w.zones[pier_cell].get_children().filter(func(n): return n is MultiMeshInstance3D and n.multimesh.mesh == w.pier_feet[site.kind])
+	assert(feet_shown.size() == 1 and not feet_shown[0].layers & w.gfx.mirror_cam.cull_mask, "pier feet missing, or in the mirror")
 	# Winter snows on the cabins' roofs (surface 1), not on the piers.
 	w.seasons.set_season(w.seasons.Season.WINTER)
 	assert(w.cabin_meshes.slice(0, w.CABIN_KINDS).all(func(m): return m.surface_get_material(1) is ShaderMaterial), "no snow on the cabin roofs")

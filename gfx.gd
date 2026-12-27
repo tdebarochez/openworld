@@ -37,7 +37,7 @@ const SURFACES := {
 const TRANSLUCENT := ["leaves", "ivy", "foliage", "blossom", "hen"]
 const BACKLIGHT := Color(0.4, 0.4, 0.4)  # share of the light coming through, times the leaf's own colour
 const SUN_SIZE := 0.6  # degrees (the real one is 0.53): shadows blur away from what casts them
-const WATER_LAYER := 2  # visual layer bit of the water and the mist, which the mirror camera doesn't see
+const WATER_LAYER := 2  # visual layer bit of the water, the mist and the piers' feet, which the mirror camera doesn't see
 const MIRROR_SCALE := 0.5  # of the window's resolution
 const SHUTTER := 1.0 / 90.0  # s of movement in the motion blur, whatever the frame rate
 # Second pass of the water: the scene seen from under the surface, stronger at grazing angles.
@@ -278,8 +278,9 @@ func _float_motes(wx, winter: bool) -> void:
 
 
 ## The mirror camera is the current one reflected in the water's plane. Its Y axis is flipped back to
-## keep a proper rotation, so MIRROR_SHADER reads the picture upside down. No clip plane is needed: the
-## lake beds and banks are seen from below, where they are culled.
+## keep a proper rotation, so MIRROR_SHADER reads the picture upside down. There is no clip plane:
+## the lake beds and banks are seen from below, where they are culled, and the piers' feet are on
+## WATER_LAYER.
 func _mirror(winter: bool) -> void:
 	var cam := get_viewport().get_camera_3d()
 	var shown: bool = on.planar and cam and cam.global_position.y > world.WATER_LEVEL + 0.02 and _water_in_view(cam)
