@@ -1,7 +1,8 @@
 extends SceneTree
 # Run: godot --headless --path . -s tests/test_hen.gd
-# The player's hen (assets/hen/hen.glb): five looping animations, feet at the bottom of the collision
-# capsule, 1.7-2 m tall, beak towards -Z, palette colours; play() cross-fades without restarting, and
+# The player's hen (assets/hen/hen.glb): six looping animations, one surface of at most 16,000 triangles,
+# feet at the bottom of the collision capsule, 1.7-2 m tall, beak towards -Z, palette colours; play()
+# cross-fades without restarting, and
 # player._animate() picks idle/walk/run on the ground, flap rising and glide falling.
 
 var w
@@ -44,11 +45,16 @@ func _check():
 	# One white surface, every vertex colour a palette colour × the baked shading.
 	assert(mi.mesh.get_surface_count() == 1 and mi.mesh.surface_get_material(0).albedo_color == Color.WHITE)
 	var arrays := mi.mesh.surface_get_arrays(0)
+	var triangles: int = arrays[Mesh.ARRAY_INDEX].size() / 3
+	print("hen mesh: %d triangles, %d vertices" % [triangles, arrays[Mesh.ARRAY_VERTEX].size()])
+	assert(triangles <= 16000, "the hen is on screen all the time: keep it light")
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 	var paint := ["feather", "cream", "comb", "beak", "ink"].map(w.seasons.colour)
 	var used := {}
 	var beak := 0
+	var front := 0.0  # foremost vertex, of the hen and of what isn't beak-coloured
+	var front_other := 0.0
 	for i in verts.size():
 		var k := -1
 		for j in paint.size():
@@ -57,10 +63,13 @@ func _check():
 				k = j
 		assert(k >= 0, "vertex colour %s is no palette colour" % cols[i])
 		used[k] = true
-		if k == 3 and verts[i].y > 1.2:  # the beak, not the legs
+		if k == 3 and verts[i].y > 1.2 and (to_player * verts[i]).z < -0.6:  # not the legs, nor the irises
 			beak += 1
-			assert((to_player * verts[i]).z < -0.4, "beak not at -Z")
+		front = minf(front, (to_player * verts[i]).z)
+		if k != 3:
+			front_other = minf(front_other, (to_player * verts[i]).z)
 	assert(used.size() == paint.size() and beak >= 4)
+	assert(front < front_other - 0.02, "the beak isn't the foremost part, at -Z")
 	assert(mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	# play(): switches, sets the speed, ignores unknown names, doesn't restart the current one.

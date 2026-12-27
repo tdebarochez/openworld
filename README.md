@@ -181,9 +181,9 @@ La CI ne la lance pas non plus.
 |---|---|---|
 | Textures | 2,67 Mo | 28 Mo |
 | Sons | 6,99 Mo | 12 Mo |
-| Modèles | 1,89 Mo | 9 Mo |
-| Code et reste | 0,31 Mo | 1 Mo |
-| **Total** | **11,86 Mo** | **50 Mo** |
+| Modèles | 2,20 Mo | 9 Mo |
+| Code et reste | 0,33 Mo | 1 Mo |
+| **Total** | **12,18 Mo** | **50 Mo** |
 
 S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
 

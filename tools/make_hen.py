@@ -1,4 +1,4 @@
-"""Generate the player's hen: a low-poly mesh skinned to a 14-bone armature, with its animations.
+"""Generate the player's hen: a feathered mesh skinned to a 14-bone armature, with its animations.
 
 Run:  /Applications/Blender.app/Contents/MacOS/Blender --background --python tools/make_hen.py
 Then: godot --headless --path . --import
@@ -6,9 +6,13 @@ Then: godot --headless --path . --import
 Writes assets/hen/hen.glb. Feet at the origin (player.gd puts it at the bottom of the collision
 capsule), beak towards Blender +Y = Godot -Z, about 1.8 m to the top of the comb. Rest pose: wings
 spread flat (so the baked shading isn't darkened by the body); the animations fold them.
+Body, neck and head are one smooth skin (Loft), tiled with modelled feathers (Plumage): single sheets seen
+from both sides, darker at the root, each showing one whole feather of the photo texture. The wings are a
+thin arm with flight feathers and three rows of coverts on each face, the tail a fan with its own coverts.
 One surface with a white material: vertex colour COLOR_0 = palette colour (feather; cream on the wings
-and tail; comb on the comb and wattle; beak on the beak and legs; ink eyes) × the baked shading
-(tools/make_trees.py bake_shade), read as sRGB by hen.gd. One surface because the Compatibility
+and tail; comb on the comb, wattles, ear lobes and round the eyes; beak on the beak, irises and legs; ink on
+the pupils, mouth, nostrils and claws) × the baked shading (tools/make_trees.py bake_shade) and the feathers'
+own, read as sRGB by hen.gd. One surface because the Compatibility
 renderer (web) skins every surface in its own pass: 5 surfaces cost ~4 ms a frame on an M1, 1 ~1.8 ms.
 Animations, keyed on every frame at 60 fps, all looping (the "-loop" suffix tells Godot's importer):
   idle   2.5 s, breathing, the head looks left then right
@@ -77,37 +81,160 @@ def faces_of(verts):
 
 REPEAT = 0.84  # m, a repeat of assets/photos/feathers.jpg (photo.gd's "hen"): feathers 14 cm wide
 BARE = (0.5576, 0.4014)  # its calmest texel, printed by tools/make_feathers.py: beak, comb, legs, eyes
+# Its least hidden feathers, as (middle, tip) in repeats from the top left: each modelled feather wears one of them.
+PLUMES = ((0.8263, 0.9161), (0.2395, 0.0176), (0.8437, 0.6230), (0.0074, 0.3977),
+          (0.8187, 0.3706), (0.7506, 0.7734), (0.6524, 0.1212), (0.4118, 0.2604))
+PLUME = (0.44 / 6, 1.25 / 8)  # half its width, and its length up from the tip
 
 
-def blob(bm, c, r, bone, mat=FEATHER, segs=10, rings=6, basis=Matrix.Identity(3), smooth=True, flow=(0, 0, 1), long=1.0):
-    """Low-poly ellipsoid at `c`, half-extents `r` along the columns of `basis`. Its feathers point to `flow`
-    (in `basis`), `long` times their usual length."""
+def smoothstep(a, b, x):
+    x = min(max((x - a) / (b - a), 0.0), 1.0)
+    return x * x * (3 - 2 * x)
+
+
+class Loft:
+    """Smooth surface through elliptic rings (centre, half axis at angle 0, half axis at 90°): at(t, a) is its
+    point at ring t (fractional) and angle a."""
+
+    def __init__(self, rings):
+        self.rings = [tuple(Vector(v) for v in r) for r in rings]
+        self.last = len(rings) - 1
+
+    def ring(self, t):
+        t = min(max(t, 0.0), self.last)
+        i = min(int(t), self.last - 1)
+        f = t - i
+        p = [self.rings[min(max(j, 0), self.last)] for j in (i - 1, i, i + 1, i + 2)]
+        return [0.5 * (2 * b + (c - a) * f + (2 * a - 5 * b + 4 * c - d) * f * f + (3 * b - a - 3 * c + d) * f ** 3)
+                for a, b, c, d in zip(*p)]  # Catmull-Rom
+
+    def at(self, t, a):
+        c, u, v = self.ring(t)
+        return c + u * math.cos(a) + v * math.sin(a)
+
+    def normal(self, t, a):
+        e = 0.02
+        n = (self.at(t, a + e) - self.at(t, a - e)).cross(self.at(t + e, a) - self.at(t - e, a)).normalized()
+        return n if n.dot(self.at(t, a) - self.ring(t)[0]) > 0 else -n
+
+    def girth(self, t):
+        _, u, v = self.ring(t)
+        return math.pi * (u.length + v.length)
+
+
+def loft(bm, surf, steps, segs, weights, mat, turns=None):
+    """Closed mesh of a Loft: `steps` = the rings to sample. turns(t) = whole texture repeats round it, None for
+    a bare part; the feathers point to ring 0 and shrink with the girth."""
+    uv = bm.loops.layers.uv.verify()
+    rings = [[bm.verts.new(surf.at(t, 2 * math.pi * k / segs)) for k in range(segs)] for t in steps]
+    faces = [bm.faces.new(rings[0][::-1]), bm.faces.new(rings[-1])]
+    run = 0.0
+    for i, (r0, r1) in enumerate(zip(rings, rings[1:])):
+        mid = (steps[i] + steps[i + 1]) / 2
+        n = turns(mid) if turns else 1
+        long = sum((b.co - a.co).length for a, b in zip(r0, r1)) / segs * n * REPEAT / surf.girth(mid)
+        for k in range(segs):
+            f = bm.faces.new((r0[k], r0[(k + 1) % segs], r1[(k + 1) % segs], r1[k]))
+            faces.append(f)
+            for loop, (a, b) in zip(f.loops, ((k, 0), (k + 1, 0), (k + 1, 1), (k, 1))):
+                loop[uv].uv = (a / segs * n * REPEAT, run + b * long)
+        run += long
+    for f in faces:
+        f.material_index = mat
+        f.smooth = True
+    for t, ring in zip(steps, rings):
+        skin(bm, ring, weights(t) if callable(weights) else weights)
+    return faces
+
+
+# Half width along a feather, root to tip (its last row is the tip itself).
+FULL = ((0.0, 0.45), (0.3, 0.86), (0.64, 1.0), (0.85, 0.82), (0.96, 0.42), (1.0, 0.0))
+SMALL = ((0.0, 0.6), (0.55, 1.0), (0.83, 0.82), (0.96, 0.4), (1.0, 0.0))
+
+
+class Plumage:
+    """The feathers: open sheets, seen from both sides, that only this class winds (no volume to tell outside from in)."""
+
+    def __init__(self, bm):
+        self.bm, self.count, self.faces = bm, 0, set()
+        self.uv = bm.loops.layers.uv.verify()
+        self.dim = bm.verts.layers.float.new("dim")  # shade taken off: at the roots, so each tip stands out
+
+    def add(self, place, up, weights, mat, rows=FULL, dim=0.3):
+        """One feather: place(t, side, w) is the point at t (0 root .. 1 tip) and side (-1, 0, 1) times half
+        width w; `up` its outer side; weights as skin(), or a function of t."""
+        bm = self.bm
+        grid = [[bm.verts.new(place(t, side, w)) for side in ((-1, 0, 1) if w else (0,))] for t, w in rows]
+        cu, tip = PLUMES[(self.count * 5) % len(PLUMES)]
+        self.count += 1
+        spot = {}
+        for (t, w), row in zip(rows, grid):
+            for side, v in zip((-1, 0, 1) if w else (0,), row):
+                spot[v] = ((cu + side * w * PLUME[0]) * REPEAT, 1 - (tip - (1 - t) * PLUME[1]) * REPEAT)
+                v[self.dim] = dim * (1 - smoothstep(0.1, 0.85, t))
+            skin(bm, row, weights(t) if callable(weights) else weights)
+        faces = []
+        for r0, r1 in zip(grid, grid[1:]):
+            for i in (0, 1):
+                faces.append((r0[i], r0[i + 1], r1[i + 1], r1[i]) if len(r1) == 3 else (r0[i], r0[i + 1], r1[0]))
+        a = faces[0]
+        if (a[1].co - a[0].co).cross(a[2].co - a[0].co).dot(up) < 0:
+            faces = [f[::-1] for f in faces]
+        for vs in faces:
+            f = bm.faces.new(vs)
+            self.faces.add(f)
+            f.material_index = mat
+            f.smooth = True
+            for loop in f.loops:
+                loop[self.uv].uv = spot[loop.vert]
+
+    def quill(self, root, direction, up, length, half, weights, mat, rows=FULL, bend=0.0, dim=0.3):
+        """A free feather from `root`, bending `bend` m towards `up` at the tip."""
+        d = Vector(direction).normalized()
+        n = (Vector(up) - d * d.dot(Vector(up))).normalized()
+        side = d.cross(n)
+
+        def place(t, s, w):
+            return Vector(root) + d * length * t + n * (bend * t * t + (0 if s else 0.16 * half)) + side * s * w * half
+        self.add(place, n, weights, mat, rows, dim)
+
+    def cover(self, surf, cols, top, end, spacing, length, weights, mat, over=1.2, lift=0.03, rows=FULL,
+              shift=0.0):
+        """Tiles a Loft from ring `top` down to ring `end`: `cols` files of feathers pointing to ring 0, one every
+        `spacing` m, neighbours half a feather apart."""
+        for k in range(cols):
+            a = 2 * math.pi * (k + shift) / cols
+            ts, dist = [top], [0.0]  # the way down, to walk it by length
+            while ts[-1] > 0:
+                t = max(ts[-1] - 0.05, 0.0)
+                dist.append(dist[-1] + (surf.at(t, a) - surf.at(ts[-1], a)).length)
+                ts.append(t)
+
+            def ring_at(s):
+                i = next((i for i, d in enumerate(dist) if d >= s), len(dist) - 1)
+                if i == 0:
+                    return ts[0]
+                return ts[i - 1] + (ts[i] - ts[i - 1]) * min((s - dist[i - 1]) / max(dist[i] - dist[i - 1], 1e-9), 1)
+            s = spacing * (0.5 * (k % 2) + 0.04 * math.sin(7.3 * k))
+            while s + 0.7 * length < dist[-1] and ring_at(s) > end:
+                def place(t, side, w, s=s):
+                    r = ring_at(s + length * t)
+                    b = a + side * w * over * math.pi / cols
+                    return surf.at(r, b) + surf.normal(r, b) * (0.004 + lift * t ** 1.3 + (0 if side else 0.008))
+                self.add(place, surf.normal(ring_at(s), a), lambda t, s=s: weights(ring_at(s + length * t)), mat, rows,
+                         0.3 if s > spacing else 0.06)  # the first row blends into the bare skin above it
+                s += spacing
+
+
+def blob(bm, c, r, bone, mat, segs=10, rings=6, basis=Matrix.Identity(3)):
+    """Ellipsoid at `c`, half-extents `r` along the columns of `basis`."""
     m = Matrix.Translation(c) @ basis.to_4x4() @ Matrix.Diagonal((*r, 1))
     verts = bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=rings, radius=1.0, matrix=m)["verts"]
-    uv = bm.loops.layers.uv.verify()
-    back, d = m.inverted(), Vector(flow).normalized()
-    e1 = d.orthogonal().normalized()
-    e2 = d.cross(e1)
-    size = sum(r) / 3
-    turns = max(1, round(2 * math.pi * size / REPEAT))  # whole repeats round it: no seam
     for f in faces_of(verts):
         f.material_index = mat
-        f.smooth = smooth
-        dirs = [(back @ loop.vert.co).normalized() for loop in f.loops]
-        flat = [Vector((q.dot(e1), q.dot(e2))) for q in dirs]
-        mid = sum(flat, Vector((0, 0)))
-        mid = math.atan2(mid.y, mid.x)
-        for loop, q, p in zip(f.loops, dirs, flat):
-            a = math.remainder(math.atan2(p.y, p.x) - mid, 2 * math.pi) if p.length > 0.01 else 0.0  # 0: a pole
-            loop[uv].uv = ((mid + a) / (2 * math.pi) * turns * REPEAT, math.acos(max(-1, min(1, q.dot(d)))) * size / long)
+        f.smooth = True
     skin(bm, verts, {bone: 1.0})
     return verts
-
-
-def on(c, r, d):
-    """Point of ellipsoid (c, r) in direction d."""
-    d = Vector(d).normalized()
-    return Vector(c) + Vector((d.x * r[0], d.y * r[1], d.z * r[2]))
 
 
 def facing(d, side=Vector((1, 0, 0))):
@@ -117,88 +244,190 @@ def facing(d, side=Vector((1, 0, 0))):
     return Matrix((x, z.cross(x), z)).transposed()
 
 
-def piped(bm, path, radii, sides, bone, mat):
+def piped(bm, path, radii, sides, bone, mat, grooves=None):
+    """Tube along `path`, every other ring darkened when `grooves` is the "dim" layer (see Plumage)."""
     before = set(bm.verts)
     tube(bm, [Vector(p) for p in path], radii, sides, bumpy=0.0)
     verts = set(bm.verts) - before
     for f in faces_of(verts):
         f.material_index = mat
+    if grooves:
+        for v in verts:
+            i = min(range(len(path)), key=lambda i: (v.co - path[i]).length)
+            v[grooves] = 0.0 if i % 2 else 0.22
     skin(bm, verts, {bone: 1.0})
 
 
-# Wing outline seen from above, right wing (x > 0): leading edge out to the tip, then back along the
-# trailing edge's scalloped primaries to the root, which is buried in the body's side.
-WING_OUTLINE = [(0.30, 0.22), (0.55, 0.27), (0.80, 0.24), (1.02, 0.14), (1.17, -0.01),
-                (1.13, -0.13), (1.01, -0.08), (0.99, -0.25), (0.87, -0.16), (0.83, -0.33), (0.71, -0.22),
-                (0.65, -0.35), (0.53, -0.24), (0.47, -0.33), (0.30, -0.22)]
+def scaly(a, b, r0, r1, n):
+    """Path and radii of a leg or a toe from a to b, with a scale's bulge every other ring."""
+    a, b = Vector(a), Vector(b)
+    return ([a.lerp(b, i / n) for i in range(n + 1)],
+            [(r0 + (r1 - r0) * i / n) * (1.0 if i % 2 else 0.88) for i in range(n + 1)])
 
 
-def wing(bm, s, n):
-    """Flat feathered wing in its spread rest pose, thicker at the root; the hand bone takes the outer half."""
-    top, bot = [], []
-    for x, y in WING_OUTLINE:
-        th = 0.05 * (1 - 0.6 * (x - 0.3) / 0.87)
-        top.append(bm.verts.new((x * s, y, SHOULDER[2] + th)))
-        bot.append(bm.verts.new((x * s, y, SHOULDER[2] - th)))
-    k = len(top)
-    faces = [bm.faces.new(top), bm.faces.new(bot[::-1])]
-    faces += [bm.faces.new((top[i], bot[i], bot[(i + 1) % k], top[(i + 1) % k])) for i in range(k)]
-    uv = bm.loops.layers.uv.verify()
+# Body, neck and head in one skin, rump to face: (back y, z), (belly y, z), half width.
+SKIN = [((-0.53, 1.17), (-0.56, 1.12), 0.04), ((-0.49, 1.20), (-0.59, 1.02), 0.13), ((-0.43, 1.205), (-0.575, 0.84), 0.23),
+        ((-0.34, 1.20), (-0.47, 0.63), 0.305), ((-0.24, 1.18), (-0.30, 0.48), 0.345), ((-0.12, 1.17), (-0.10, 0.42), 0.36),
+        ((-0.01, 1.19), (0.13, 0.44), 0.365), ((0.06, 1.24), (0.32, 0.55), 0.355), ((0.10, 1.30), (0.44, 0.72), 0.325),
+        ((0.125, 1.37), (0.48, 0.91), 0.27), ((0.14, 1.44), (0.475, 1.08), 0.225), ((0.15, 1.50), (0.45, 1.21), 0.20),
+        ((0.155, 1.56), (0.435, 1.31), 0.195), ((0.175, 1.64), (0.465, 1.375), 0.21), ((0.23, 1.71), (0.52, 1.40), 0.215),
+        ((0.32, 1.74), (0.565, 1.415), 0.20), ((0.42, 1.715), (0.59, 1.435), 0.17), ((0.51, 1.65), (0.605, 1.46), 0.12),
+        ((0.565, 1.58), (0.605, 1.50), 0.06)]
+BODY = Loft([((0, (b[0] + u[0]) / 2, (b[1] + u[1]) / 2), (0, (b[0] - u[0]) / 2, (b[1] - u[1]) / 2), (w, 0, 0))
+             for b, u, w in SKIN])
+
+
+def body_weights(t):
+    neck, head = smoothstep(7.5, 10.5, t), smoothstep(11.6, 13.4, t)
+    return {"body": 1 - neck, "neck": neck - head, "head": head}
+
+
+def comb(bm):
+    """Single comb: a blade along the top of the head, cut into five points, thick at the base."""
+    teeth, per = 5, 6
+    cols = []
+    for i in range(teeth * per + 1):
+        u = i / (teeth * per)
+        t = 16.7 - 4.2 * u  # rings of the head, from the brow back
+        root = BODY.at(t, 0.0) - BODY.normal(t, 0.0) * 0.03
+        out = Vector((0, 0.30 - 0.95 * u, 1)).normalized()
+        tooth = abs(math.sin(math.pi * u * teeth)) ** 0.6
+        tall = (0.06 + 0.04 * math.sin(math.pi * min(u * 1.2, 1.0))) * (0.45 + 0.55 * tooth) + 0.03
+        if u in (0.0, 1.0):
+            tall = 0.035
+        thick = 0.038 * (0.5 + 0.5 * math.sin(math.pi * (0.1 + 0.8 * u)))
+        cols.append([bm.verts.new(root + out * tall * h + Vector((x * thick, 0, 0)))
+                     for h, x in ((0, -1), (0.55, -0.85), (0.88, -0.45), (1, 0), (0.88, 0.45), (0.55, 0.85), (0, 1))])
+    faces = [bm.faces.new(cols[0]), bm.faces.new(cols[-1][::-1])]
+    faces += [bm.faces.new((a[j], b[j], b[j + 1], a[j + 1])) for a, b in zip(cols, cols[1:]) for j in range(6)]
     for f in faces:
-        f.material_index = WING
-        f.smooth = False
-        for loop in f.loops:  # long quills, lying back and a little outwards
-            x, y = abs(loop.vert.co.x), loop.vert.co.y
-            loop[uv].uv = ((x + 0.35 * y) * s, (y - 0.35 * x) / 3)
+        f.material_index = COMB
+        f.smooth = True
+    skin(bm, [v for c in cols for v in c], {"head": 1.0})
 
-    def w(v):
-        h = min(max((abs(v.co.x) - WRIST[0] + 0.07) / 0.14, 0.0), 1.0)
-        h = h * h * (3 - 2 * h)
+
+def beak(bm):
+    """Hooked upper half over a shorter lower one, the mouth a dark line between them."""
+    def half(rings):
+        return Loft([((0, y, z), (0, 0.25 * h, h), (w, 0, 0)) for y, z, w, h in rings])
+    loft(bm, half([(0.54, 1.545, 0.075, 0.058), (0.60, 1.542, 0.066, 0.052), (0.66, 1.529, 0.048, 0.042),
+                   (0.71, 1.505, 0.028, 0.030), (0.74, 1.476, 0.008, 0.012)]), [i / 2 for i in range(9)], 10, {"head": 1.0}, BEAK)
+    loft(bm, half([(0.54, 1.486, 0.058, 0.030), (0.62, 1.482, 0.046, 0.024), (0.68, 1.476, 0.022, 0.012)]),
+         [0, 1, 2], 10, {"head": 1.0}, BEAK)
+    loft(bm, half([(0.54, 1.508, 0.062, 0.018), (0.62, 1.502, 0.051, 0.015), (0.685, 1.490, 0.024, 0.008)]),
+         [0, 1, 2], 10, {"head": 1.0}, EYE)
+    for s, _ in SIDES:
+        blob(bm, (0.046 * s, 0.63, 1.563), (0.010, 0.017, 0.008), "head", EYE, 6, 4)
+
+
+def face(bm, s):
+    """Red skin round an orange eye, an ear lobe behind it, a wattle under the beak."""
+    t, a = 15.0, s * 1.42
+    n = BODY.normal(t, a)
+    at, out = BODY.at(t, a), facing(n, Vector((0, 1, 0)))
+    blob(bm, at - n * 0.008, (0.080, 0.080, 0.016), "head", COMB, 14, 6, out)
+    eye = blob(bm, at - n * 0.001, (0.058, 0.060, 0.032), "head", EYE, 14, 10, out)
+    for f in faces_of(eye):  # rings from the pole outwards: pupil, then iris
+        far = ((f.calc_center_median() - at) @ out).xy.length
+        if far > 0.043:
+            f.material_index = BEAK
+    blob(bm, at + n * 0.026 + Vector((0, 0.012, 0.020)), (0.014, 0.014, 0.009), "head", FEATHER, 8, 4, out)
+    lobe = BODY.at(13.3, s * 1.8)
+    blob(bm, lobe + BODY.normal(13.3, s * 1.8) * 0.012, (0.020, 0.030, 0.042), "head", COMB, 10, 6)
+    wattle = Loft([((0.050 * s, 0.560, 1.47), (0, 0.018, 0), (0.014, 0, 0)), ((0.056 * s, 0.570, 1.42), (0, 0.040, 0), (0.021, 0, 0)),
+                   ((0.060 * s, 0.575, 1.355), (0, 0.056, 0), (0.025, 0, 0)), ((0.060 * s, 0.575, 1.30), (0, 0.044, 0), (0.021, 0, 0)),
+                   ((0.058 * s, 0.573, 1.268), (0, 0.012, 0), (0.008, 0, 0))])
+    loft(bm, wattle, [i / 2 for i in range(9)], 10, {"head": 1.0}, COMB)
+
+
+def wing(bm, plumes, s, n):
+    """The arm, eleven flight feathers fanned out from its trailing edge, and three rows of coverts on each face
+    (folded, the underside is the one that shows). The hand bone takes what grows past the wrist."""
+    z = SHOULDER[2]
+    arm = Loft([((x * s, y, z), (0, c, 0), (0, 0, h)) for x, y, c, h in (
+        (0.27, 0.12, 0.10, 0.050), (0.40, 0.17, 0.10, 0.046), (0.56, 0.19, 0.085, 0.038), (0.72, 0.18, 0.070, 0.030),
+        (0.86, 0.13, 0.055, 0.022), (0.98, 0.06, 0.035, 0.013))])
+
+    def hold(x):
+        h = smoothstep(WRIST[0] - 0.09, WRIST[0] + 0.09, abs(x))
         return {f"wing_{n}": 1 - h, f"hand_{n}": h}
-    skin(bm, top + bot, w)
+    loft(bm, arm, [i / 2 for i in range(11)], 10, lambda t: hold(arm.ring(t)[0].x), WING, lambda t: 1)
+
+    def row(count, first, last, back, length, half, height, tip, face_, angles, bend=0.0, rows=FULL, dim=0.3):
+        for i in range(count):
+            u = i / (count - 1)
+            t = first + (last - first) * u
+            c, chord, thick = arm.ring(t)
+            a = (angles[0] + (angles[1] - angles[0]) * u ** 1.15) * D
+            root = c + chord * back + Vector((0, 0, face_ * (thick.z * height + 0.0015 * i)))
+            d = Vector((math.sin(a) * s, -math.cos(a), face_ * (tip - thick.z * height) / length[0]))
+            up = Vector((0.12 * s, 0, face_)) if face_ > 0 else Vector((-0.12 * s, 0, face_))
+            plumes.quill(root, d, up, length[0] + (length[1] - length[0]) * u + length[2] * math.sin(math.pi * u), half,
+                         hold(root.x), WING, rows, bend * face_, dim)
+    row(11, 0.45, 4.7, -0.55, (0.40, 0.37, 0.10), 0.068, 0.0, 0.0, 1, (30, 72))
+    for f in (1, -1):
+        row(10, 0.35, 4.6, -0.55, (0.24, 0.20, 0.05), 0.062, 0.35, 0.014, f, (32, 70))
+        row(9, 0.3, 4.5, -0.1, (0.17, 0.13, 0.03), 0.056, 0.85, 0.026, f, (34, 68), rows=SMALL)
+        row(8, 0.25, 4.3, 0.62, (0.13, 0.10, 0.02), 0.052, 0.80, 0.038, f, (36, 66), rows=SMALL)
+
+
+def tail(plumes):
+    """A fan of nine long feathers with two rows of coverts on each face, hiding where the body's feathers meet."""
+    def fan(count, spread_, rise, root, length, half, bend, mat=WING, side=1):
+        for i in range(count):
+            u = 2 * i / (count - 1) - 1  # -1 .. 1, left to right
+            a = u * spread_ * D
+            e = (rise - 24 * abs(u) ** 1.5) * D
+            d = Vector((math.sin(a) * math.cos(e) * 1.1, -math.cos(a) * math.cos(e), math.sin(e)))
+            up = Vector((1.3 * u, 0.7, 0.5)) * side
+            r = Vector(root) + Vector((0.07 * u, 0, -0.03 * abs(u) + 0.003 * (i % 2)))
+            plumes.quill(r, d, up, length * (1 - 0.16 * u * u), half, {"tail": 1.0}, mat, bend=bend * side)
+    fan(9, 62, 62, (0, -0.44, 1.06), 0.56, 0.078, -0.05)
+    fan(8, 58, 56, (0, -0.42, 1.10), 0.33, 0.070, -0.04)
+    fan(7, 56, 48, (0, -0.38, 1.13), 0.23, 0.066, -0.05)
+    fan(8, 66, 54, (0, -0.59, 1.05), 0.32, 0.074, 0.0, FEATHER, -1)
+    fan(7, 74, 62, (0, -0.63, 0.97), 0.23, 0.074, 0.02, FEATHER, -1)
+
+
+def leg_mesh(bm, plumes, s, n):
+    """Feathered thigh, scaly shank, three toes and the hind one, each with its claw."""
+    h, k = xs(HIP, s), xs(KNEE, s)
+    thigh = Loft([(k + Vector((0, -0.03, -0.05)), (0, 0.045, 0), (0.045, 0, 0)), (k + Vector((0, -0.025, 0.01)), (0, 0.085, 0), (0.078, 0, 0)),
+                  (k + Vector((0, -0.03, 0.09)), (0, 0.13, 0), (0.112, 0, 0)), (h + Vector((0.01 * s, 0.03, -0.17)), (0, 0.165, 0), (0.13, 0, 0)),
+                  (h + Vector((0, 0.02, -0.04)), (0, 0.16, 0), (0.12, 0, 0)), (h + Vector((-0.02 * s, 0, 0.08)), (0, 0.10, 0), (0.08, 0, 0))])
+    hold = {f"thigh_{n}": 1.0}
+    loft(bm, thigh, [i / 2 for i in range(11)], 12, hold, FEATHER, lambda t: 1)
+    plumes.cover(thigh, 8, 4.4, 0.0, 0.095, 0.17, lambda t: hold, FEATHER, lift=0.025, rows=SMALL)
+    a = xs(ANKLE, s)
+    piped(bm, *scaly(k + Vector((0, 0, 0.04)), a, 0.042, 0.038, 14), 8, f"shin_{n}", BEAK, plumes.dim)
+    blob(bm, a, (0.046, 0.048, 0.044), f"foot_{n}", BEAK, 8, 6)
+    for yaw, length, r in ((-0.48, 0.19, 0.030), (0.0, 0.225, 0.032), (0.48, 0.19, 0.030), (math.pi, 0.085, 0.027)):
+        d = Vector((math.sin(yaw) * s, math.cos(yaw), 0))
+        mid, end = a + d * length * 0.5 + Vector((0, 0, -0.030)), a + d * length + Vector((0, 0, -0.049))
+        p0, r0 = scaly(a, mid, r, r * 0.92, 4)
+        p1, r1 = scaly(mid, end, r * 0.92, r * 0.72, 4)
+        piped(bm, p0 + p1[1:], r0 + r1[1:], 7, f"foot_{n}", BEAK, plumes.dim)
+        piped(bm, [end - d * 0.012, end + d * 0.022 + Vector((0, 0, 0.004)), end + d * 0.050 + Vector((0, 0, -0.014))],
+              [0.017, 0.013, 0.002], 6, f"foot_{n}", EYE)
 
 
 def build_mesh():
     bm = bmesh.new()
     bm.verts.layers.deform.verify()  # before any vertex: adding a layer invalidates them
     uv = bm.loops.layers.uv.new("UVMap")
-    # Body: an egg whose rear rises towards the tail.
-    body = blob(bm, (0, -0.04, 0.84), (0.42, 0.52, 0.42), "body", segs=14, rings=9, flow=(0, -1, -0.15))
-    for v in body:
-        v.co.z += 0.16 * max(-(v.co.y + 0.04) / 0.52, 0) ** 2
-    blob(bm, (0, 0.25, 1.20), (0.22, 0.21, 0.27), "neck", segs=10, rings=6, flow=(0, -0.3, -1), long=1.5)
-    hc, hr = Vector((0, 0.36, 1.50)), (0.2, 0.22, 0.2)
-    blob(bm, hc, hr, "head", segs=12, rings=8, flow=(0, -1, -0.6), long=0.7)
-    for c, r in (((0, 0.45, 1.70), (0.035, 0.055, 0.055)), ((0, 0.36, 1.745), (0.04, 0.07, 0.07)),
-                 ((0, 0.26, 1.715), (0.035, 0.06, 0.06))):
-        blob(bm, c, r, "head", COMB, 8, 5)
-    blob(bm, (0, 0.50, 1.32), (0.04, 0.045, 0.075), "head", COMB, 8, 5)
-    d = Vector((0, 1, -0.25)).normalized()
-    beak = bmesh.ops.create_cone(bm, cap_ends=True, segments=4, radius1=0.065, radius2=0.0, depth=0.16,
-                                 matrix=Matrix.Translation(Vector((0, 0.53, 1.475)) + d * 0.08) @ facing(d).to_4x4())
-    for f in faces_of(beak["verts"]):
-        f.material_index = BEAK
-        f.smooth = False
-    skin(bm, beak["verts"], {"head": 1.0})
-    for s, _ in SIDES:
-        blob(bm, on(hc, hr, (0.62 * s, 0.72, 0.28)), (0.042, 0.042, 0.048), "head", EYE, 8, 5)
-    # Tail: a fan of five feathers.
-    for a in (-2, -1, 0, 1, 2):
-        d = Vector((a * 0.17, -0.55, 0.85 - 0.06 * abs(a)))
-        length = 0.38 - 0.035 * abs(a)
-        blob(bm, Vector((a * 0.03, -0.40, 1.04)) + d.normalized() * length * 0.5, (0.10, 0.035, length * 0.5),
-             "tail", WING, 8, 5, facing(d), long=3)
+    plumes = Plumage(bm)
+    # Texture on the skin: three repeats round the body, two round the neck, the change under the feathers.
+    loft(bm, BODY, [i / 2 for i in range(2 * BODY.last + 1)], 20, body_weights, FEATHER, lambda t: 3 if t < 9 else 2)
+    comb(bm)
+    beak(bm)
     for s, n in SIDES:
-        wing(bm, s, n)
-        blob(bm, xs((0.18, 0.06, 0.50), s), (0.12, 0.14, 0.13), f"thigh_{n}", segs=8, rings=5, flow=(0, -0.3, -1))  # feathered thigh
-        a = xs(ANKLE, s)
-        piped(bm, [xs(KNEE, s) + Vector((0, 0, 0.04)), a], [0.042, 0.036], 6, f"shin_{n}", BEAK)
-        blob(bm, a, (0.045, 0.045, 0.045), f"foot_{n}", BEAK, 6, 4)
-        for yaw, length in ((-0.5, 0.2), (0.0, 0.22), (0.5, 0.2), (math.pi, 0.09)):
-            dirn = Vector((math.sin(yaw) * s, math.cos(yaw), 0))
-            piped(bm, [a, a + dirn * length * 0.5 + Vector((0, 0, -0.03)), a + dirn * length + Vector((0, 0, -0.045))],
-                  [0.032, 0.026, 0.018], 5, f"foot_{n}", BEAK)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        face(bm, s)
+        leg_mesh(bm, plumes, s, n)
+        wing(bm, plumes, s, n)
+    plumes.cover(BODY, 18, 9.3, 0.6, 0.125, 0.23, body_weights, FEATHER)
+    plumes.cover(BODY, 12, 13.2, 8.4, 0.105, 0.21, body_weights, FEATHER, lift=0.035, shift=0.5)
+    tail(plumes)
+    bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f not in plumes.faces])
     # Same triangulate-and-sort as make_trees.build, so the file comes out byte-identical.
     bmesh.ops.triangulate(bm, faces=bm.faces, quad_method="FIXED", ngon_method="EAR_CLIP")
     rank = {f: i for i, f in enumerate(sorted(
@@ -209,13 +438,14 @@ def build_mesh():
     paint = [[int(PALETTE[c][i:i + 2], 16) / 255 for i in (1, 3, 5)] for c in ("feather", "cream", "comb", "beak", "ink")]
     for f in bm.faces:
         for loop in f.loops:
-            loop[col] = (*(loop[col][0] * c for c in paint[f.material_index]), 1.0)
+            shade = loop[col][0] * (1 - loop.vert[plumes.dim])
+            loop[col] = (*(shade * c for c in paint[f.material_index]), 1.0)
             if f.material_index in (COMB, BEAK, EYE):
                 loop[uv].uv = (BARE[0] * REPEAT, 1 - BARE[1] * REPEAT)  # glTF's V runs down from 1
         f.material_index = 0
     mesh = bpy.data.meshes.new("hen")
     bm.to_mesh(mesh)
-    print(f"hen: {len(bm.faces)} triangles, {len(BONES)} bones, "
+    print(f"hen: {len(bm.faces)} triangles, {plumes.count} feathers, {len(BONES)} bones, "
           f"{min(v.co.z for v in bm.verts):.3f} to {max(v.co.z for v in bm.verts):.2f} m, "
           f"beak tip y {max(v.co.y for v in bm.verts):.2f}")
     bm.free()
@@ -246,7 +476,7 @@ def rz(a):
 def fold(s):
     """Wing folded against the body's side: rolled so the leading edge is on top and the trailing edge
     flares out over the body, swung back, tip a little down."""
-    return rx(12 * D) @ rz(-s * 90 * D) @ rx(100 * D)
+    return rx(12 * D) @ rz(-s * 90 * D) @ rx(106 * D)
 
 
 def spread(s, elev, sweep=0.0):
