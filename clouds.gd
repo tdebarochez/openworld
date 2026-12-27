@@ -44,13 +44,13 @@ uniform bool march = false;  // volumes instead of planes for the thick clouds (
 uniform highp sampler3D lobes_tex : filter_linear, repeat_enable;  // 0 in the middle of a lobe, 1 between them
 varying vec3 world_pos;
 
-const float LOW_DEPTH = 1100.0;  // m, tallest low cloud
+const float LOW_DEPTH = 750.0;  // m, tallest low cloud
 const float MID_DEPTH = 450.0;
 const int FINE = 3;
 
 float lobes(vec3 p) {  // three sizes of cauliflower
-	return textureLod(lobes_tex, p / 4000.0, 0.0).r * 0.55 + textureLod(lobes_tex, p / 1500.0, 0.0).r * 0.3
-		+ textureLod(lobes_tex, p / 500.0, 0.0).r * 0.15;
+	return textureLod(lobes_tex, p / 4000.0, 0.0).r * 0.4 + textureLod(lobes_tex, p / 1500.0, 0.0).r * 0.38
+		+ textureLod(lobes_tex, p / 500.0, 0.0).r * 0.22;
 }
 float fbm0(vec2 p) { return textureLod(fbm_tex, p, 0.0).r; }
 float cell0(vec2 p) { return textureLod(cell_tex, p, 0.0).r; }
@@ -61,11 +61,11 @@ float low_density(vec3 p, vec3 a, float carve) {
 	float d = 0.0;
 	float base = smoothstep(0.0, 70.0, p.y);  // flat undersides
 	if (a.z > 0.0) {  // cumulus
-		float n = fbm0(p.xz / 5000.0) * 0.8 + fbm0(p.xz / 5000.0 * 3.0 + 0.37) * 0.2;
-		float edge = mix(0.72, 0.38, a.z);
-		float s = clamp((n - edge) / 0.3, 0.0, 1.0);
-		float top = LOW_DEPTH * min(sqrt(s) * 1.7, 1.0) * (0.65 + 0.35 * s);  // rises steeply, then domes
-		d = clamp((top - p.y - carve * 700.0) / 120.0, 0.0, 1.0) * min(a.z * 4.0, 1.0);
+		// Domes wider than tall. The lobes are cut from about the metres inside the dome, not from its
+		// height: they bulge sideways as much as upwards (cutting the height drew vertical walls).
+		float s = (fbm0(p.xz / 7000.0) - mix(0.7, 0.33, a.z)) / 0.3;
+		float inside = (min(s, 1.0) - p.y * p.y / (LOW_DEPTH * LOW_DEPTH)) * 420.0;
+		d = clamp((inside - carve * 420.0) / 50.0, 0.0, 1.0) * min(a.z * 4.0, 1.0);
 	}
 	if (a.x > 0.0) {  // stratocumulus
 		float n = fbm0(p.xz / 12000.0 + 0.15);
@@ -429,16 +429,31 @@ static func cells(size: int, n: int, seed: int) -> Image:
 	return img
 
 
-## Tiling 3D cellular noise for the volumes, made when they are first shown.
+## The same in 3D for the volumes (5 x 5 x 5 points), made when they are first shown. Each point only
+## visits the texels around it: visiting every texel's 27 cells would take a second.
 static func _lobes() -> ImageTexture3D:
-	var n := FastNoiseLite.new()
-	n.seed = 5
-	n.noise_type = FastNoiseLite.TYPE_CELLULAR
-	n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
-	n.frequency = 5.0 / LOBES
-	n.fractal_octaves = 2
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var data := PackedByteArray()
+	data.resize(LOBES ** 3)
+	data.fill(255)
+	var k := LOBES / 5.0
+	var reach := int(k * 0.9)  # texels: 1 from here on
+	for i in 125:
+		var c := (Vector3(i % 5, i / 5 % 5, i / 25) + Vector3(rng.randf(), rng.randf(), rng.randf()) * 0.8) * k
+		var o := Vector3i(c)
+		for z in range(o.z - reach, o.z + reach + 1):
+			for y in range(o.y - reach, o.y + reach + 1):
+				var row := (posmod(z, LOBES) * LOBES + posmod(y, LOBES)) * LOBES
+				var yz := (z - c.z) * (z - c.z) + (y - c.y) * (y - c.y)
+				for x in range(o.x - reach, o.x + reach + 1):
+					var at := row + posmod(x, LOBES)
+					data[at] = mini(data[at], int(sqrt(yz + (x - c.x) * (x - c.x)) / reach * 255.0))
+	var slices: Array[Image] = []
+	for z in LOBES:
+		slices.append(Image.create_from_data(LOBES, LOBES, false, Image.FORMAT_L8, data.slice(z * LOBES * LOBES, (z + 1) * LOBES * LOBES)))
 	var t := ImageTexture3D.new()
-	t.create(Image.FORMAT_L8, LOBES, LOBES, LOBES, false, n.get_seamless_image_3d(LOBES, LOBES, LOBES))
+	t.create(Image.FORMAT_L8, LOBES, LOBES, LOBES, false, slices)
 	return t
 
 
