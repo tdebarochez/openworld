@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Time the frames of the web build in Chrome, with every graphics option off then with each one alone,
-# and fail when a budget (tools/web_frame_budget.gd, README.md) is exceeded.
+# and fail when a budget (tools/measure_frames.gd, README.md) is exceeded.
 #   tools/web_frame_budget.sh    # opens a Chrome window for a few minutes: leave it in front
 # GODOT (default: godot) is the Godot binary, with its web export templates; CHROME the browser;
 # SIZE (default: 2560x1440) the pixels rendered; CHROME_FLAGS more flags for the browser.
@@ -26,7 +26,7 @@ git ls-files -co --exclude-standard -z | tar --null -T - -cf - | tar -xf - -C "$
 cp -R .godot "$tmp/project/"
 (
 	cd "$tmp/project"
-	cp tools/web_frame_budget.gd measure.gd
+	cp tools/measure_frames.gd measure.gd
 	printf '[gd_scene format=3]\n[ext_resource type="Script" path="res://measure.gd" id="1"]\n[node name="Measure" type="Node"]\nscript = ExtResource("1")\n' >measure.tscn
 	sed -i.bak 's|^run/main_scene=.*|run/main_scene="res://measure.tscn"|' project.godot
 	# A canvas of a fixed size, whatever the window's and the screen's.
