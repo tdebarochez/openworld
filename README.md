@@ -46,7 +46,7 @@ Touches par défaut. Elles se changent dans le menu pause (Échap), qui les gard
 | P / Maj+P | Portée de vue plus ou moins grande |
 | N / Maj+N | Météo |
 | L | Licences |
-| Échap | Menu pause : reprendre, configuration des touches, licences, options graphiques, afficher ou masquer l'overlay d'infos (zones, saison, heure, objets, portée, météo). Le jeu est en pause tant qu'il est ouvert |
+| Échap | Menu pause : reprendre, configuration des touches, licences, options graphiques (dont l'affichage de l'overlay d'infos : zones, saison, heure, objets, portée, météo). Le jeu est en pause tant qu'il est ouvert |
 
 Sur écran tactile, toucher l'écran fait apparaître une croix directionnelle à gauche, un bouton de saut à droite et un bouton menu en haut à droite. Ils disparaissent quelques secondes après le dernier toucher.
 
