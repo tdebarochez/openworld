@@ -51,7 +51,7 @@ const STALL_FALL := -5.0  # m/s sink with no lift left
 
 var world: Node3D  # world.gd — used to keep the player inside existing zones
 var camera := Camera3D.new()
-var sfx := preload("res://audio.gd").new()  # music + footsteps/jump/land
+var sfx := preload("res://audio.gd").new()  # music + footsteps, wings, water and wind
 var view := View.FIRST
 var arm := SpringArm3D.new()  # third person: pitch pivot at the head, camera at its end
 var tp_cam := Camera3D.new()
@@ -70,6 +70,7 @@ var mouse_free := false  # released by the pause menu (menu.gd), taken back by a
 var pitch := 0.0  # rad, nose up > 0: the glide's pitch, set with the mouse while gliding
 var glide_speed := GLIDE_SPEED  # m/s the glide flies at (dives speed it up, climbs slow it down)
 var was_gliding := false
+var wooden := {}  # collision shapes of the things made of wood (ground_kind)
 
 
 func _ready() -> void:
@@ -228,7 +229,8 @@ func _physics_process(delta: float) -> void:
 		velocity.z = dir.z * speed
 	var prev := global_position
 	move_and_slide()
-	sfx.update(delta, is_on_floor(), swimming, Vector2(velocity.x, velocity.z).length())
+	sfx.update(delta, is_on_floor(), swimming, Vector2(velocity.x, velocity.z).length(), -velocity.y)
+	sfx.glide(glide_speed if gliding else 0.0)
 	# World bound: stepping into a cell with no zone (or a light one, without collision yet) is undone.
 	if not world.is_solid(world.cell_of(global_position)):
 		global_position.x = prev.x
@@ -258,6 +260,30 @@ func _physics_process(delta: float) -> void:
 		arm.rotation.x = lerpf(arm.rotation.x, THIRD_PITCH, 1.0 - exp(-FLIGHT_VIEW_EASE * delta))
 	was_gliding = gliding
 	_animate()
+
+
+## What is underfoot, for audio.gd's footsteps (one ray, only cast when a step is heard): the terrain as
+## world.gd colours it (_ground_color) and seasons.gd whitens it, else what the thing stood on is made of.
+func ground_kind() -> StringName:
+	var ray := PhysicsRayQueryParameters3D.create(global_position, global_position + Vector3.DOWN * 2.0)
+	ray.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty():
+		return &"grass"
+	var body: CollisionObject3D = hit.collider
+	var shape: Shape3D = body.shape_owner_get_owner(body.shape_find_owner(hit.shape)).shape
+	if shape is HeightMapShape3D:
+		var y: float = hit.position.y
+		var beach: bool = y < world.WATER_LEVEL + 1.5
+		if not beach and hit.normal.y < 0.8:
+			return &"stone"
+		if y > world.SNOW_LINE or world.seasons.season == world.seasons.Season.WINTER:
+			return &"snow"
+		return &"sand" if beach else &"grass"
+	if wooden.is_empty():  # cabins and piers, benches, market stalls; the rest is masonry, tiles or rock
+		for s in world.cabin_shapes + world.prop_shapes + world.feature_shapes.slice(world.Feature.MARKET):
+			wooden[s] = true
+	return &"wood" if wooden.has(shape) else &"stone"
 
 
 ## The hen's animation from move_state (it has no fall clip: a fast fall spreads the wings, a slow

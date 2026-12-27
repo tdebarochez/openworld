@@ -104,6 +104,7 @@ func _check():
 	var uniform := {G.CI: ["hi_now", 0], G.CC: ["hi_now", 1], G.CS: ["hi_now", 2], G.AC: ["mid_now", 0],
 		G.AS: ["mid_now", 1], G.NS: ["mid_now", 2], G.SC: ["low_now", 0], G.ST: ["low_now", 1], G.CU: ["low_now", 2]}
 	var seen := {}
+	var roar := {}  # genus -> loudest downpour
 	for season in [S.SUMMER, S.WINTER]:
 		w.seasons.set_season(season)
 		for p in range(1, wx.PRESETS.size()):
@@ -122,6 +123,10 @@ func _check():
 			assert((wx.rain > 0.05) == wet, "rain with %s" % wx.PRESETS[p][0])
 			assert(w.seasons.snow.emitting == (wet and season == S.WINTER))
 			assert(wx.rain_fx.emitting == (wet and season != S.WINTER))
+			# Rain is heard with its drops, the downpour's roar under a storm more than in steady rain; snow isn't.
+			assert((wx.drizzle.want > 0.0) == wx.rain_fx.emitting, "rain sound with %s" % wx.PRESETS[p][0])
+			roar[g] = maxf(roar.get(g, 0.0), wx.downpour.want)
+			assert(season != S.WINTER or wx.downpour.want == 0.0, "roaring snow")
 			if g in [G.CI, G.CC, G.CU] or (g == G.CB and not wet):
 				assert(wx.overcast < 0.1, "bright under %s" % wx.PRESETS[p][0])
 			if g == G.NS or (g == G.CB and wet):
@@ -136,6 +141,7 @@ func _check():
 			assert(flashed == (g == G.CB), "lightning with %s" % wx.PRESETS[p][0])
 			wx.bolt.z = 99.0
 			wx._lightning(0.0, cam.global_position)
+	assert(roar[G.CB] > 0.9 and roar[G.NS] < 0.3 and roar[G.CU] == 0.0, "downpour %s" % roar)
 	assert(seen.size() == G.size(), "every genus has a preset")
 	w.seasons.set_season(S.SUMMER)
 	# A strike flashes the scene through daynight (sky and ambient), its thunder follows at 343 m/s.

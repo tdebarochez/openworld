@@ -65,7 +65,9 @@ func update(p: Vector3) -> void:
 	_play(fire, world.camps.nearest(p, FIRE_R))
 
 
-## Plays `a` at `at` (looping from a random point when it starts), or stops it for null.
+## Plays `a` at `at` (looping from a random point when it starts), or stops it for null. On the web, from
+## the start: there a loop (a sample restarted by script) comes back to where it was started from, so it
+## would only ever repeat its end.
 func _play(a: AudioStreamPlayer3D, at) -> void:
 	if at == null:
 		if a.playing:
@@ -73,7 +75,7 @@ func _play(a: AudioStreamPlayer3D, at) -> void:
 		return
 	a.position = at
 	if not a.playing:
-		a.play(randf() * a.stream.get_length())
+		a.play(0.0 if OS.has_feature("web") else randf() * a.stream.get_length())
 
 
 ## Nearest open water within SHORE_R of `p` (at the surface), searched in rings outwards; null if none.

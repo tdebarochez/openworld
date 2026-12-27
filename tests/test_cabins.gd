@@ -132,6 +132,7 @@ func _physics_process(_delta: float) -> bool:
 		var y: float = w.player.global_position.y
 		assert(absf(y - (w.WATER_LEVEL + 0.45 + 1.0)) < 0.15, "not standing on the pier deck, y=%f" % y)
 		assert(Vector2(w.player.global_position.x - spot.x, w.player.global_position.z - spot.z).length() < 0.2)
+		assert(w.player.ground_kind() == &"wood", "the deck sounds like %s" % w.player.ground_kind())
 		print("CABINS OK (player on the deck at y=%.2f)" % y)
 		quit()
 	return false
