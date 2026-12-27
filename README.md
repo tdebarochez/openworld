@@ -46,7 +46,7 @@ Touches par défaut. Elles se changent dans le menu pause (Échap), qui les gard
 | P / Maj+P | Portée de vue plus ou moins grande |
 | N / Maj+N | Météo |
 | L | Licences |
-| Échap | Menu pause : reprendre, configuration des touches, licences, afficher ou masquer l'overlay d'infos (zones, saison, heure, objets, portée, météo). Le jeu est en pause tant qu'il est ouvert |
+| Échap | Menu pause : reprendre, configuration des touches, licences, options graphiques, afficher ou masquer l'overlay d'infos (zones, saison, heure, objets, portée, météo). Le jeu est en pause tant qu'il est ouvert |
 
 Sur écran tactile, toucher l'écran fait apparaître une croix directionnelle à gauche, un bouton de saut à droite et un bouton menu en haut à droite. Ils disparaissent quelques secondes après le dernier toucher.
 
@@ -150,7 +150,9 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `birds.gd` | Oiseaux |
 | `audio.gd` | Musique et sons du joueur |
 | `map.gd` | Carte |
-| `menu.gd` | Menu pause, configuration des touches, réglages sauvegardés |
+| `menu.gd` | Menu pause, configuration des touches, options graphiques, réglages sauvegardés |
+| `gfx.gd` | Options graphiques : bruit, relief, rugosité, ciel HDR, ombres douces, reflets sur l'eau, lumière dans les feuilles, pollen et lucioles… |
+| `motion_blur.gd` | Flou de mouvement (ordinateur seulement) |
 | `credits.gd` | Écran des licences |
 | `touch.gd` | Commandes tactiles |
 | `tools/` | Scripts de génération des modèles et des sons |

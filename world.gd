@@ -32,14 +32,12 @@ const GRADE_SATURATION := 1.4  # AgX desaturates bright colours: brought back af
 const GRADE := [Color(0.03, 0.05, 0.11), Color(0.53, 0.5, 0.46), Color(1.0, 0.97, 0.9)]  # bluish darks, warm lights
 const COMPAT_GRADE := 0.35  # Compatibility applies the curve far stronger: this share of its bend only
 # Post. Glow: only what goes past the HDR threshold blooms (sun disc, lit lanterns, sunlit snow), softly.
-# The heavy Forward+-only effects can be turned off here: SSAO (subtle, over the baked vertex AO) and
-# SUN_SHAFTS (volumetric fog lit by the shadowed sun, only while it is low: rays through the trees).
+# gfx.gd turns the other effects on and off: SSAO (subtle, over the baked vertex AO), sun shafts
+# (volumetric fog lit by the shadowed sun, only while it is low: rays through the trees), grade…
 # The morning valley mist (MIST_SHADER, both renderers) is daynight.gd's MIST.
 const GLOW := 0.35
 const GLOW_THRESHOLD := 1.0
 const COMPAT_GLOW_THRESHOLD := 0.9
-const SSAO := true
-const SUN_SHAFTS := true
 # Morning mist: a full-screen pass integrating an exponential height fog (densest at the water level,
 # thinning out above) along each view ray up to the depth buffer, so it pools in valleys and over lakes,
 # stays clear around the camera and hills poke out of it. daynight.gd sets its density and colours.
@@ -91,7 +89,7 @@ const NEAR_DIST := 250.0
 const COARSE_DIST := 1000.0
 const COARSE_RES := 4  # m between coarse terrain vertices (= map pixel size)
 const SKIRT := 4.0  # m the coarse zone's edges hang down
-# Baked ground shading (_shading): soft painted depth without post-processing (the web has no SSAO).
+# Baked ground shading (_shading): soft painted depth without post-processing (the web has SSAO off by default).
 const SHADE_STEP := COARSE_RES  # m between samples of the broad terms: the coarse grid itself
 const HOLLOW_R := 8  # m: ground lower than the ring this far round is a hollow (or a slope's foot)
 const HOLLOW_DARK := 0.22  # light lost 1.5 m or more below that ring
@@ -243,6 +241,7 @@ var road_color: Color = ground[4]  # dirt; seasons.gd recolours it (5th ground k
 var lamp_color := seasons.colour("lamp")
 var daynight  # daynight.gd, made in _ready
 var weather  # weather.gd, same
+var gfx := preload("res://gfx.gd").new()  # graphics options
 var water_mat := StandardMaterial3D.new()
 var mist := MeshInstance3D.new()  # full-screen morning mist (MIST_SHADER), shown by daynight.gd
 var mist_mat := ShaderMaterial.new()  # its uniforms: daynight.gd sets them every frame
@@ -418,12 +417,15 @@ func _ready() -> void:
 	# Feet (1 m below the centre) 0.1 m up: landed within AIR_GRACE; from higher the hen glides off.
 	player.position = Vector3(0, maxf(height(0, 0), WATER_LEVEL) + 1.1, 0)
 	seasons.setup()
+	gfx.world = self
+	gfx.setup()
 	daynight = preload("res://daynight.gd").new()
 	daynight.world = self
 	add_child(daynight)  # after seasons.setup(): applies its light for the hour
 	weather = preload("res://weather.gd").new()
 	weather.world = self
 	add_child(weather)
+	add_child(gfx)  # after daynight and weather: follows them every frame
 	add_child(preload("res://birds.gd").new())  # finds the world as its parent
 	add_child(preload("res://clouds.gd").new())  # same
 	add_child(preload("res://ambience.gd").new())  # same
@@ -1895,6 +1897,8 @@ func _attach_zone(d: Dictionary) -> void:
 		var water := MeshInstance3D.new()
 		water.mesh = plane
 		water.position.y = WATER_LEVEL
+		water.layers = gfx.WATER_LAYER
+		water.add_to_group(&"water")
 		zone.add_child(water)
 
 	if zones.has(cell):  # rebuilt (density or detail): the old zone stays until this one is ready
@@ -2104,6 +2108,7 @@ uniform vec3 ground_horizon_color : source_color;
 uniform vec3 ground_bottom_color : source_color;
 uniform sampler2D sky_cover : filter_linear, source_color, hint_default_black;
 uniform vec4 sky_cover_modulate : source_color = vec4(1.0);
+uniform float hdr = 0.0;  // 0..1 (gfx.gd): light scattered around the sun, and a disc far brighter than white
 const float SKY_CURVE = 0.15;  // ProceduralSkyMaterial's defaults
 const float GROUND_CURVE = 0.02;
 const float GLOW_ANGLE = 0.5236;  // 30°
@@ -2122,8 +2127,13 @@ void sky() {
 	if (LIGHT0_ENABLED) {  // daynight's disc: sky-only sun or moon
 		float a = acos(clamp(dot(LIGHT0_DIRECTION, EYEDIR), -1.0, 1.0));
 		vec3 light = LIGHT0_COLOR * LIGHT0_ENERGY;
+		if (hdr > 0.0) {  // air (Rayleigh) and haze (Henyey-Greenstein, g = 0.76) scattering
+			float mu = cos(a);
+			col *= mix(1.0, 0.72 + 0.28 * mu * mu, hdr * clamp(EYEDIR.y * 4.0, 0.0, 1.0));  // not at the horizon: the fog's colour
+			col += light * hdr * 0.02 * 0.4224 / pow(1.5776 - 1.52 * mu, 1.5);
+		}
 		if (a < LIGHT0_SIZE) {
-			col = max(col, light);
+			col = max(col, light * (AT_CUBEMAP_PASS ? 1.0 : 1.0 + 15.0 * hdr));  // no fireflies in the reflections
 		} else if (a < GLOW_ANGLE) {
 			float t = (a - LIGHT0_SIZE) / (GLOW_ANGLE - LIGHT0_SIZE);
 			col = max(col, mix(light, col, clamp(1.0 - pow(1.0 - t, 1.0 / GLOW_CURVE), 0.0, 1.0)));
@@ -2205,7 +2215,6 @@ func _setup_environment() -> void:
 	for i in 7:  # wide, soft halo rather than a tight bright rim
 		env.set_glow_level(i, [0.0, 0.0, 1.0, 1.0, 0.6, 0.0, 0.0][i])
 	if not compat:
-		env.ssao_enabled = SSAO
 		env.ssao_radius = 1.5
 		env.ssao_intensity = 1.2
 		env.ssao_power = 1.5
@@ -2234,5 +2243,4 @@ func _setup_environment() -> void:
 	sun.light_energy = COMPAT_SUN if compat else SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.shadow_opacity = SHADOW_OPACITY
-	sun.shadow_blur = SHADOW_BLUR
 	add_child(sun)

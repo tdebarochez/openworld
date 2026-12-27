@@ -1,0 +1,90 @@
+extends SceneTree
+# Run: godot --headless --path . -s tests/test_gfx.gd
+# Every graphics option has a switch in the pause menu that turns its effect on and off, is saved and
+# loaded again, and "Rétablir par défaut" restores them all. The mirror camera is the player's reflected
+# in the water, and only runs with water in view.
+
+const Menu := preload("res://menu.gd")
+
+var w
+
+
+func _initialize() -> void:
+	Menu.path = "user://test_gfx.cfg"  # not the player's settings
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Menu.path))
+	w = load("res://main.tscn").instantiate()
+	root.add_child(w)
+	_run()
+
+
+func _run() -> void:
+	for i in 10:
+		await process_frame
+	var g = w.gfx
+	var m = w.menu
+	var env: Environment = w.seasons.env
+	var sun: DirectionalLight3D = w.seasons.sun
+	var bark: StandardMaterial3D = w.species[0].surface_get_material(0)
+	var leaves: StandardMaterial3D = w.species[0].surface_get_material(1)
+	var ground := func(p: String) -> bool: return w.terrain_mat.get_shader_parameter(p) == true
+	w.weather.set_preset(1)  # cirrus: no rain, clear light
+	w.daynight.set_time(18.8)  # low sun: the hour of the volumetric light
+	var seen := {  # option -> whether its effect shows
+		"noise": func(): return ground.call("noise_on") and bark.albedo_texture != null,
+		"normal": func(): return ground.call("normal_on") and bark.normal_enabled and w.water_mat.normal_enabled,
+		"roughness": func(): return ground.call("roughness_on") and bark.roughness_texture != null,
+		"ssao": func(): return env.ssao_enabled,
+		"sky": func(): return w.seasons.sky.get_shader_parameter("hdr") > 0.5,
+		"shadows": func(): return sun.shadow_blur > 0.0 and sun.light_angular_distance > 0.0,
+		"planar": func(): return w.water_mat.next_pass == g.mirror_mat,
+		"sss": func(): return leaves.backlight_enabled and leaves.subsurf_scatter_enabled,
+		"particles": func(): return g.motes.emitting,
+		"volumetric": func(): return env.volumetric_fog_enabled,
+		"motion": func(): return g.on.motion and (g.blur == null or g.blur.enabled),  # no RenderingDevice headless
+		"grade": func(): return env.adjustment_enabled}
+	assert(seen.size() == g.OPTIONS.size() and m.gfx_switches.size() == g.OPTIONS.size())
+	for o in g.OPTIONS:
+		var b: CheckButton = m.gfx_switches[o[0]]
+		assert(b.button_pressed == g.default(o), "%s: switch not at its default" % o[0])
+		for v in [not b.button_pressed, b.button_pressed]:
+			b.button_pressed = v  # as a click: emits toggled
+			await process_frame
+			await process_frame
+			assert(seen[o[0]].call() == v, "%s %s: no effect" % [o[0], v])
+
+	# Saved, and loaded again as on the next start; then back to the defaults.
+	m.gfx_switches.planar.button_pressed = true
+	m.gfx_switches.grade.button_pressed = false
+	g.on.planar = false
+	g.on.grade = true
+	m.load_settings()
+	assert(g.on.planar and not g.on.grade and m.gfx_switches.planar.button_pressed, "options not reloaded")
+	m.open()
+	m._show(m.graphics)
+	assert(m.graphics.visible and not m.main.visible)
+	m.reset_graphics()
+	for o in g.OPTIONS:
+		assert(g.on[o[0]] == g.default(o) and m.gfx_switches[o[0]].button_pressed == g.default(o))
+	assert(not m.cfg.has_section("graphics"))
+	m.close()
+
+	# Mirror: over a lake looking at it, the reflected camera; looking at the sky, no second render.
+	g.set_option("planar", true)
+	w.player.set_physics_process(false)
+	var water: Node3D = get_nodes_in_group(&"water")[0]
+	w.player.global_position = water.global_position + Vector3(0, 5, 0)
+	var cam: Camera3D = w.player.camera
+	cam.rotation.x = -0.3
+	g._mirror(false)
+	assert(g.mirror.render_target_update_mode == SubViewport.UPDATE_ALWAYS)
+	var p := Vector3(3, 2, -20)  # in front, above the water, in the view's frame
+	var at: Vector3 = cam.global_transform * p
+	var under: Vector3 = g.mirror_cam.global_transform.affine_inverse() * Vector3(at.x, -at.y, at.z)
+	assert(under.is_equal_approx(Vector3(p.x, -p.y, p.z)), "mirror camera: %s" % under)
+	assert(is_equal_approx(g.mirror_cam.global_basis.determinant(), 1.0))
+	cam.rotation.x = PI / 2.0  # straight up
+	g._mirror(false)
+	assert(g.mirror.render_target_update_mode == SubViewport.UPDATE_DISABLED, "mirror rendered without water in view")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Menu.path))
+	print("GFX OK")
+	quit()
