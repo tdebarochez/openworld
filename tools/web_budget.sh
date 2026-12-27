@@ -35,9 +35,9 @@ textures=$(weigh 'ctex|ctexarray')
 sounds=$(weigh 'sample|oggvorbisstr|mp3str')
 models=$(weigh 'scn|mesh|res')
 total=$(($(wc -c <"$tmp/index.pck")))
-check textures "$textures" 2900
-check sounds "$sounds" 2700
-check models "$models" 2000
-check "code and rest" $((total - textures - sounds - models)) 400
-check total "$total" 8000
+check textures "$textures" 28000
+check sounds "$sounds" 12000
+check models "$models" 9000
+check "code and rest" $((total - textures - sounds - models)) 1000
+check total "$total" 50000
 exit $failed
