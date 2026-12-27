@@ -2,8 +2,8 @@ extends CanvasLayer
 ## Pause menu, opened and closed with Escape; the game is paused while it is open. In a browser Escape
 ## leaves the pointer lock and may never reach the game, so the menu also opens when the mouse goes
 ## from captured to free without the game asking. Rebinds the keys (InputMap actions declared in
-## project.godot), shows the licences (credits.gd) and shows or hides the info overlay (world.hud);
-## the choices are saved in `path` and loaded at start.
+## project.godot), switches the graphics options (gfx.gd), shows the licences (credits.gd) and shows or
+## hides the info overlay (world.hud); the choices are saved in `path` and loaded at start.
 
 const ACTIONS := [  # [action, label], in the order listed
 	[&"move_forward", "Avancer"], [&"move_back", "Reculer"], [&"move_left", "Aller à gauche"],
@@ -20,10 +20,12 @@ const CREAM := Color(0.949, 0.914, 0.855)  # the loading veil's
 static var path := "user://settings.cfg"  # tests point it elsewhere
 
 var world  # world.gd
-var cfg := ConfigFile.new()  # saved settings: [keys] action = events (only the rebound ones), [ui] hud
+var cfg := ConfigFile.new()  # saved settings: [keys] action = events (only the rebound ones), [ui] hud, [graphics] option = bool (only the changed ones)
 var screen := Control.new()  # everything but the licences, shown while open
 var main := VBoxContainer.new()  # Reprendre, touches, licences, overlay
 var keys := VBoxContainer.new()  # the key list
+var graphics := VBoxContainer.new()  # gfx.gd's options
+var gfx_switches := {}  # option key -> CheckButton
 var credits := preload("res://credits.gd").new()  # over the menu
 var hud_button := Button.new()
 var key_buttons := {}  # action -> Button showing its keys
@@ -37,6 +39,10 @@ func _ready() -> void:
 	var ink := world.seasons.colour("ink") as Color
 	screen.theme = Theme.new()
 	screen.theme.set_color("font_color", "Label", ink)
+	for c in ["font_color", "font_pressed_color", "font_hover_color", "font_hover_pressed_color", "font_focus_color"]:
+		screen.theme.set_color(c, "CheckButton", ink)
+	screen.theme.set_color("font_disabled_color", "CheckButton", Color(ink, 0.45))
+	screen.theme.set_color("button_checked_color", "CheckButton", Color(0.35, 0.6, 0.3))  # white on cream didn't read as on
 	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
 	screen.visible = false
 	add_child(screen)
@@ -58,21 +64,32 @@ func _ready() -> void:
 	panel.add_child(box)
 	box.add_child(main)
 	box.add_child(keys)
+	box.add_child(graphics)
 	main.add_theme_constant_override("separation", 10)
 	_title(main, "Pause")
 	_button(main, "Reprendre", close)
 	_button(main, "Configuration des touches", _show.bind(keys))
 	_button(main, "Licences", credits.toggle)
+	_button(main, "Options graphiques", _show.bind(graphics))
 	_button(main, "", toggle_hud, hud_button)
+	_title(graphics, "Options graphiques")
+	var switches := _list(graphics, 1)
+	for o in world.gfx.OPTIONS:
+		var b := CheckButton.new()
+		b.text = o[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if not world.gfx.available(o):
+			b.text += " (version ordinateur)"
+			b.disabled = true
+		b.toggled.connect(_set_graphics.bind(o[0]))
+		switches.add_child(b)
+		gfx_switches[o[0]] = b
+	var gfx_row := HBoxContainer.new()
+	graphics.add_child(gfx_row)
+	_button(gfx_row, "Rétablir par défaut", reset_graphics)
+	_button(gfx_row, "Retour", _show.bind(main))
 	_title(keys, "Configuration des touches")
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(480, 400)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	keys.add_child(scroll)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(grid)
+	var grid := _list(keys, 2)
 	for a in ACTIONS:
 		var l := Label.new()
 		l.text = a[1]
@@ -99,6 +116,19 @@ func _title(parent: Control, text: String) -> void:
 	parent.add_child(l)
 
 
+## Scrolling list on a page.
+func _list(page: Control, columns: int) -> GridContainer:
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(480, 400)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(grid)
+	return grid
+
+
 func _button(parent: Control, text: String, action: Callable, b := Button.new()) -> void:
 	b.text = text
 	b.pressed.connect(action)
@@ -116,6 +146,27 @@ func load_settings() -> void:
 				if e is InputEventKey:
 					InputMap.action_add_event(a, e)
 	world.hud.visible = cfg.get_value("ui", "hud", false) == true
+	_load_graphics()
+	_refresh()
+
+
+func _load_graphics() -> void:
+	for o in world.gfx.OPTIONS:
+		world.gfx.on[o[0]] = cfg.get_value("graphics", o[0], world.gfx.default(o)) == true
+	world.gfx.apply()
+
+
+func _set_graphics(value: bool, key: String) -> void:
+	world.gfx.set_option(key, value)
+	cfg.set_value("graphics", key, value)
+	cfg.save(path)
+
+
+func reset_graphics() -> void:
+	if cfg.has_section("graphics"):
+		cfg.erase_section("graphics")
+	cfg.save(path)
+	_load_graphics()
 	_refresh()
 
 
@@ -139,6 +190,7 @@ func close() -> void:
 func _show(page: Control) -> void:
 	main.visible = page == main
 	keys.visible = page == keys
+	graphics.visible = page == graphics
 	waiting = &""
 	_refresh()
 	if page == main:
@@ -189,6 +241,8 @@ func _refresh() -> void:
 	for a in key_buttons:
 		var s := " / ".join(PackedStringArray(InputMap.action_get_events(a).map(key_name)))
 		key_buttons[a].text = s if s else "—"
+	for k in gfx_switches:
+		gfx_switches[k].set_pressed_no_signal(world.gfx.on[k])
 	hud_button.text = "Masquer l'overlay" if world.hud.visible else "Afficher l'overlay"
 
 
@@ -215,7 +269,7 @@ func _input(e: InputEvent) -> void:
 		return
 	elif credits.visible:
 		credits.toggle()
-	elif keys.visible and screen.visible:
+	elif not main.visible and screen.visible:
 		_show(main)
 	elif screen.visible:
 		close()

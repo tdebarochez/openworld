@@ -40,7 +40,7 @@ const MIST := 0.1
 const MIST_FALLOFF := 0.25  # per m: halves every ~2.8 m above the water, so it pools in the low ground
 const MIST_SEASON := [0.6, 1.0, 0.7, 0.8]  # by seasons.Season
 const MIST_ISO := 0.35
-# Sun shafts (Forward+, world.SUN_SHAFTS): volumetric fog density while the sun is low.
+# Sun shafts (Forward+, gfx.gd's "volumetric" option): volumetric fog density while the sun is low.
 const SHAFTS := 0.012
 # Milky Way: pole of its great circle (22° up towards SE, so the band arches 68° high from SW to NE),
 # core longitude along it from the SW horizon (24° up in the WSW), and glow colours/strength (sRGB).
@@ -181,7 +181,7 @@ func apply() -> void:
 	world.mist_mat.set_shader_parameter("sun_dir", dir)
 	# Shafts while the sun is low and up, in clear air, not in iso (volumetric fog there: everything).
 	var shafts := SHAFTS * (1.0 - smoothstep(0.15, 0.55, dir.y)) * smoothstep(0.03, 0.15, dir.y) * (1.0 - dim)
-	env.volumetric_fog_enabled = world.SUN_SHAFTS and not compat and env.fog_enabled and shafts > 1e-4
+	env.volumetric_fog_enabled = world.gfx.on.volumetric and env.fog_enabled and shafts > 1e-4
 	env.volumetric_fog_density = shafts
 	if floori(time * 60.0) != _applied:  # the clock only shows minutes: don't relayout the HUD every frame
 		_applied = floori(time * 60.0)

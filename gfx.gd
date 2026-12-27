@@ -1,0 +1,285 @@
+extends Node
+## Graphics options, one switch per effect (menu.gd's "Options graphiques" page, saved with its settings).
+## `on` holds them; apply() pushes them all to the materials, the environment and the sun, so it can be
+## called again at any time. What follows the hour, the season or the weather is set in _process.
+## All textures are generated noise, projected in world space: the models have no UVs.
+
+# [key, label, default in Forward+, default in Compatibility (web), needs Forward+]
+const OPTIONS := [
+	["noise", "Bruit procédural", true, true, false],
+	["normal", "Relief des surfaces (normal maps)", true, false, false],
+	["roughness", "Rugosité variable", true, false, false],
+	["ssao", "Occlusion ambiante", true, false, false],
+	["sky", "Ciel HDR", true, true, false],
+	["shadows", "Ombres douces", true, true, false],
+	["planar", "Reflets sur l'eau", false, false, false],
+	["sss", "Lumière à travers les feuilles (SSS)", true, true, false],
+	["particles", "Pollen et lucioles", true, true, false],
+	["volumetric", "Rayons de lumière (volumétrique)", true, false, true],
+	["motion", "Flou de mouvement", false, false, true],
+	["grade", "Étalonnage des couleurs", true, true, false],
+]
+# By the end of a model's material name: [texture repeats per metre, normal strength, roughness].
+# Bark and wood are stretched along Y into grain.
+const SURFACES := {
+	"bark": [Vector3(1.5, 0.3, 1.5), 1.0, 0.95], "wood": [Vector3(1.6, 0.4, 1.6), 0.6, 0.85],
+	"raw": [Vector3(1.6, 0.4, 1.6), 0.6, 0.85], "post": [Vector3(1.6, 0.4, 1.6), 0.6, 0.85],
+	"deck": [Vector3(1.6, 0.4, 0.4), 0.6, 0.85], "crate": [Vector3(1.6, 0.4, 1.6), 0.6, 0.85],
+	"stone": [Vector3.ONE * 0.8, 1.2, 0.85], "dark": [Vector3.ONE * 0.8, 1.2, 0.85],
+	"trim": [Vector3.ONE * 0.8, 0.8, 0.85], "moss": [Vector3.ONE * 2.0, 0.8, 1.0],
+	"wall": [Vector3.ONE * 0.6, 0.5, 1.0], "roof": [Vector3.ONE * 1.2, 0.9, 0.8],
+	"leaves": [Vector3.ONE * 2.0, 0.8, 0.65], "ivy": [Vector3.ONE * 2.0, 0.8, 0.65]}
+const TRANSLUCENT := ["leaves", "ivy", "foliage", "blossom", "hen"]
+const BACKLIGHT := Color(0.4, 0.4, 0.4)  # share of the light coming through, times the leaf's own colour
+const SUN_SIZE := 0.6  # degrees (the real one is 0.53): shadows blur away from what casts them
+const WATER_TILES := 16.0  # wave texture repeats per zone (8 m each); whole, so it joins across zones
+const WATER_LAYER := 2  # visual layer bit of the water and the mist, which the mirror camera doesn't see
+const MIRROR_SCALE := 0.5  # of the window's resolution
+const SHUTTER := 1.0 / 90.0  # s of movement in the motion blur, whatever the frame rate
+# Second pass of the water: the scene seen from under the surface, stronger at grazing angles.
+const MIRROR_SHADER := """
+shader_type spatial;
+render_mode unshaded, depth_draw_never, shadows_disabled;
+uniform sampler2D mirror : filter_linear, repeat_disable;
+uniform sampler2D waves : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform vec2 drift;
+uniform float ripple = 0.03;
+uniform float strength = 1.0;
+varying vec2 uv;
+void vertex() { uv = UV * 16.0; }  // WATER_TILES
+void fragment() {
+	vec2 n = texture(waves, uv + drift).xy + texture(waves, uv * 0.5 - drift).xy - 1.0;
+	vec2 at = clamp(vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + n * ripple, vec2(0.001), vec2(0.999));
+	vec3 c = texture(mirror, at).rgb;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	ALBEDO = OUTPUT_IS_SRGB ? c : pow(c, vec3(2.2));
+#else
+	ALBEDO = c;
+#endif
+	ALPHA = strength * (0.06 + 0.84 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0));
+}
+"""
+
+static var compat := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+
+var world  # world.gd
+var on := {}  # option key -> bool
+var surfaces := []  # [StandardMaterial3D, its SURFACES entry, its own roughness]
+var translucent: Array[StandardMaterial3D] = []
+var bumps := _noise(null)  # normal map
+var stains := _noise([0.74, 1.0])  # times the albedo
+var polish := _noise([0.55, 1.0])  # times the roughness
+var motes: CPUParticles3D  # carried by the player: pollen by day, fireflies on warm nights
+var mirror := SubViewport.new()
+var mirror_cam := Camera3D.new()
+var mirror_mat := ShaderMaterial.new()
+var blur: CompositorEffect  # motion_blur.gd, null without a RenderingDevice
+var _drift := Vector2.ZERO  # of the waves
+
+
+static func available(option: Array) -> bool:
+	return not (compat and option[4])
+
+
+static func default(option: Array) -> bool:
+	return option[3] if compat else option[2]
+
+
+## Tiling noise: a normal map, or greys within `greys` ([dark, light]).
+static func _noise(greys) -> NoiseTexture2D:
+	var t := NoiseTexture2D.new()
+	var n := FastNoiseLite.new()
+	n.seed = 21
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = 0.03
+	n.fractal_octaves = 4
+	t.width = 256
+	t.height = 256
+	t.seamless = true
+	t.generate_mipmaps = true
+	t.noise = n
+	if greys == null:
+		t.as_normal_map = true
+		t.bump_strength = 6.0
+	else:
+		t.color_ramp = Gradient.new()
+		t.color_ramp.colors = PackedColorArray(greys.map(func(v): return Color(v, v, v)))
+	return t
+
+
+## After world loaded its models and seasons.setup() found the sun and the environment.
+func setup() -> void:
+	for o in OPTIONS:
+		on[o[0]] = default(o)
+	var meshes: Array = world.species + world.bush_meshes + world.rock_meshes + world.house_meshes \
+		+ world.cabin_meshes + world.landmark_meshes + world.feature_meshes + world.camps.meshes \
+		+ world.flowers.map(func(f): return f.mesh)
+	for mi: MeshInstance3D in world.player.avatar.find_children("", "MeshInstance3D"):
+		meshes.append(mi.mesh)
+	for m: Mesh in meshes:
+		for i in m.get_surface_count():
+			var mat := m.surface_get_material(i) as StandardMaterial3D
+			if mat:
+				var part := mat.resource_name.get_slice("_", mat.resource_name.get_slice_count("_") - 1)
+				if part in SURFACES:
+					surfaces.append([mat, SURFACES[part], mat.roughness])
+				if part in TRANSLUCENT:
+					translucent.append(mat)
+	world.terrain_mat.set_shader_parameter("bumps", bumps)
+	world.terrain_mat.set_shader_parameter("stains", stains)
+	world.water_mat.uv1_scale = Vector3(WATER_TILES, WATER_TILES, 1.0)
+	world.water_mat.normal_texture = bumps
+
+	motes = world.seasons._drifting([Color(1.0, 0.95, 0.7)], Vector2(0.025, 0.025), 220, 9.0, Vector3(0.06, 0.02, 0.03))
+	motes.position.y = 1.5
+	(motes.mesh.surface_get_material(0) as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	world.player.add_child(motes)
+
+	mirror.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	mirror.use_hdr_2d = not compat  # linear, untonemapped: the main view does that
+	mirror.positional_shadow_atlas_size = 0
+	mirror.mesh_lod_threshold = 4.0
+	mirror_cam.cull_mask &= ~WATER_LAYER
+	mirror_cam.compositor = Compositor.new()  # no motion blur in there
+	mirror.add_child(mirror_cam)
+	add_child(mirror)
+	world.mist.layers = WATER_LAYER
+	mirror_mat.shader = Shader.new()
+	mirror_mat.shader.code = MIRROR_SHADER
+	mirror_mat.render_priority = 1  # over the water itself
+	mirror_mat.set_shader_parameter("mirror", mirror.get_texture())
+	mirror_mat.set_shader_parameter("waves", bumps)
+
+	if RenderingServer.get_rendering_device():
+		blur = preload("res://motion_blur.gd").new()
+		var we: WorldEnvironment = world.find_children("", "WorldEnvironment", false, false)[0]
+		we.compositor = Compositor.new()
+		we.compositor.compositor_effects = [blur]
+	apply()
+
+
+func set_option(key: String, value: bool) -> void:
+	on[key] = value
+	apply()
+
+
+func apply() -> void:
+	for o in OPTIONS:
+		on[o[0]] = on[o[0]] and available(o)
+	for s in surfaces:
+		var mat: StandardMaterial3D = s[0]
+		mat.uv1_triplanar = on.noise or on.normal or on.roughness
+		mat.uv1_world_triplanar = mat.uv1_triplanar
+		mat.uv1_scale = s[1][0]
+		mat.albedo_texture = stains if on.noise else null
+		mat.normal_enabled = on.normal
+		mat.normal_texture = bumps if on.normal else null
+		mat.normal_scale = s[1][1]
+		mat.roughness_texture = polish if on.roughness else null
+		mat.roughness = s[1][2] if on.roughness else s[2]
+	for mat in translucent:
+		mat.backlight_enabled = on.sss
+		mat.backlight = BACKLIGHT
+		mat.subsurf_scatter_enabled = on.sss and not compat
+		mat.subsurf_scatter_strength = 0.25
+	for key in ["noise", "normal", "roughness"]:
+		world.terrain_mat.set_shader_parameter(key + "_on", on[key])
+	world.water_mat.normal_enabled = on.normal
+	var env: Environment = world.seasons.env
+	env.ssao_enabled = on.ssao
+	env.adjustment_enabled = on.grade
+	var sun: DirectionalLight3D = world.seasons.sun
+	sun.light_angular_distance = SUN_SIZE if on.shadows and not compat else 0.0
+	sun.shadow_blur = world.SHADOW_BLUR if on.shadows else 0.0
+	var q := RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if on.shadows else RenderingServer.SHADOW_QUALITY_HARD
+	RenderingServer.directional_soft_shadow_filter_set_quality(q)
+	RenderingServer.positional_soft_shadow_filter_set_quality(q)
+	world.water_mat.next_pass = mirror_mat if on.planar else null
+	if blur:
+		blur.enabled = on.motion
+	if world.daynight:  # the volumetric light comes and goes with the hour
+		world.daynight.apply()
+
+
+func _process(delta: float) -> void:
+	var wx = world.weather
+	var winter: bool = wx.winter()
+	world.seasons.sky.set_shader_parameter("hdr", (1.0 - wx.overcast) if on.sky else 0.0)
+	# Waves: the wind's, still under the ice.
+	if not winter:
+		_drift = (_drift + wx.wind * delta * 0.02).posmod(2.0)  # 2: a whole repeat of the half-scale waves too
+	world.water_mat.uv1_offset = Vector3(_drift.x, _drift.y, 0.0)
+	world.water_mat.normal_scale = 0.1 if winter else 0.35 + 0.4 * wx.rain
+	if blur:
+		blur.strength = minf(SHUTTER / maxf(delta, 1e-4), 1.0)
+	_float_motes(wx, winter)
+	_mirror(winter)
+
+
+func _float_motes(wx, winter: bool) -> void:
+	var up: float = world.daynight.sun_dir(world.daynight.time, world.daynight.DECLINATION[world.seasons.season]).y
+	var night := up < -0.05
+	var season: int = world.seasons.season
+	var S = world.seasons.Season
+	var show: bool = on.particles and not winter and wx.rain < 0.05 and (season in [S.SUMMER, S.SPRING] if night else up > 0.05)
+	if motes.emitting != show:
+		motes.emitting = show
+		motes.visible = show
+	motes.scale_amount_min = 2.0 if night else 0.7
+	motes.scale_amount_max = 3.5 if night else 1.4
+	var mat: StandardMaterial3D = motes.mesh.surface_get_material(0)
+	mat.albedo_color = Color(2.2, 2.6, 0.7) if night else Color(1.0, 1.0, 1.0)  # past the glow threshold
+
+
+## The mirror camera is the current one reflected in the water's plane. Its Y axis is flipped back to
+## keep a proper rotation, so MIRROR_SHADER reads the picture upside down. No clip plane is needed: the
+## lake beds and banks are seen from below, where they are culled.
+func _mirror(winter: bool) -> void:
+	var cam := get_viewport().get_camera_3d()
+	var shown: bool = on.planar and cam and cam.global_position.y > world.WATER_LEVEL + 0.02 and _water_in_view(cam)
+	mirror.render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
+	mirror_mat.set_shader_parameter("strength", (0.6 if winter else 1.0) if shown else 0.0)
+	if not shown:
+		return
+	mirror_mat.set_shader_parameter("drift", _drift)
+	mirror_mat.set_shader_parameter("ripple", 0.004 if winter else 0.03)
+	var size := Vector2i(get_viewport().get_visible_rect().size * MIRROR_SCALE).maxi(2)
+	if mirror.size != size:
+		mirror.size = size
+	var b := cam.global_basis.orthonormalized()
+	var m := Vector3(1, -1, 1)
+	var at := cam.global_position
+	mirror_cam.global_transform = Transform3D(Basis(b.x * m, -b.y * m, b.z * m), Vector3(at.x, 2.0 * world.WATER_LEVEL - at.y, at.z))
+	mirror_cam.projection = cam.projection
+	mirror_cam.fov = cam.fov
+	mirror_cam.size = cam.size
+	mirror_cam.near = cam.near
+	mirror_cam.far = cam.far
+	# The scene's light and fog, without the post effects (the main view applies them to the result).
+	var env: Environment = world.seasons.env
+	if not mirror_cam.environment:
+		mirror_cam.environment = env.duplicate()  # shallow: same sky
+		mirror_cam.environment.glow_enabled = false
+		mirror_cam.environment.ssao_enabled = false
+		mirror_cam.environment.volumetric_fog_enabled = false
+		mirror_cam.environment.adjustment_enabled = false
+		mirror_cam.environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	for p in [&"fog_enabled", &"fog_light_color", &"fog_depth_begin", &"fog_depth_end", &"ambient_light_color", &"ambient_light_energy"]:
+		mirror_cam.environment.set(p, env.get(p))
+
+
+## Whether a zone's water is in front of `cam`: the second render is skipped otherwise.
+func _water_in_view(cam: Camera3D) -> bool:
+	var planes := cam.get_frustum()  # facing outwards
+	var h: float = world.ZONE_SIZE / 2.0
+	for w: Node3D in get_tree().get_nodes_in_group(&"water"):
+		var c := w.global_position
+		var out := false
+		for p in planes:  # out of view: its four corners all past one side of the view
+			if p.is_point_over(c + Vector3(h, 0, h)) and p.is_point_over(c + Vector3(-h, 0, h)) \
+					and p.is_point_over(c + Vector3(h, 0, -h)) and p.is_point_over(c + Vector3(-h, 0, -h)):
+				out = true
+				break
+		if not out:
+			return true
+	return false

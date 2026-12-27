@@ -278,11 +278,11 @@ func _check_post(d) -> bool:
 	assert(maxf(lamp.r, maxf(lamp.g, lamp.b)) > env.glow_hdr_threshold, "lanterns bloom")
 	w.set_lamps(false)
 
-	# Forward+: SSAO on (world.SSAO), sun shafts (volumetric fog) only while the sun is low, never in iso.
+	# Forward+: SSAO on by default (gfx.gd), sun shafts (volumetric fog) only while the sun is low, never in iso.
 	if not compat:
-		assert(env.ssao_enabled == w.SSAO)
+		assert(env.ssao_enabled)
 		d.set_time(rs[1] - 1.5)
-		assert(env.volumetric_fog_enabled == w.SUN_SHAFTS and (env.volumetric_fog_density > 0.0 or not w.SUN_SHAFTS))
+		assert(env.volumetric_fog_enabled and env.volumetric_fog_density > 0.0)
 		w.player.set_view(w.player.View.ISO)
 		d.apply()
 		assert(not env.volumetric_fog_enabled)

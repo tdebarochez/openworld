@@ -54,6 +54,13 @@ const float SLOPE_GAIN = 8.0;  // horizontal normal × this = full warm/cool shi
 const vec3 SUNNY = vec3(1.12, 1.06, 0.9);
 const vec3 SHADY = vec3(0.76, 0.84, 1.0);
 const float PATCHES = 0.6;  // how far the small patches go towards the meadow pair
+// gfx.gd's options: grass patches and fine grain, bumps, roughness (tiling noise textures).
+uniform bool noise_on = true;
+uniform bool normal_on = false;
+uniform bool roughness_on = false;
+uniform sampler2D bumps : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stains : filter_linear_mipmap_anisotropic, repeat_enable;
+varying float rock;
 varying vec3 col;
 varying vec3 lo;  // the meadow pair, lit like col
 varying vec3 hi;
@@ -82,6 +89,7 @@ void vertex() {
 	}
 	col = to[k];
 	grass = k == 3 ? 1.0 : 0.0;
+	rock = k == 1 ? 1.0 : 0.0;
 	if (k == 3) {
 		col = mix(col, meadow[UV.x > 0.0 ? 1 : 0], abs(UV.x));
 	} else {
@@ -96,9 +104,20 @@ void vertex() {
 	wxz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 }
 void fragment() {
-	float n = 0.55 * octave(wxz * (1.0 / 10.0)) + 0.45 * octave(wxz * (1.0 / 3.0) + 37.0);
-	n = smoothstep(-0.45, 0.45, n) * 2.0 - 1.0;  // soft-edged dabs rather than a mushy gradient
-	ALBEDO = mix(col, n > 0.0 ? hi : lo, abs(n) * PATCHES * grass) * (1.0 + 0.05 * n * grass);
+	ALBEDO = col;
+	if (noise_on) {
+		float n = 0.55 * octave(wxz * (1.0 / 10.0)) + 0.45 * octave(wxz * (1.0 / 3.0) + 37.0);
+		n = smoothstep(-0.45, 0.45, n) * 2.0 - 1.0;  // soft-edged dabs rather than a mushy gradient
+		ALBEDO = mix(col, n > 0.0 ? hi : lo, abs(n) * PATCHES * grass) * (1.0 + 0.05 * n * grass);
+		ALBEDO *= 1.0 + 0.1 * octave(wxz * 2.0) + 0.12 * octave(wxz * 9.0);  // clods, then blades and grit
+	}
+	if (normal_on) {  // two scales that never line up, so the tiling doesn't show
+		vec2 b = texture(bumps, wxz * (1.0 / 2.5)).xy + texture(bumps, wxz.yx * (1.0 / 11.0)).xy - 1.0;
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(b.x, 0.0, b.y, 0.0)).xyz * (0.6 + 0.7 * rock));
+	}
+	if (roughness_on) {
+		ROUGHNESS = mix(0.95, 0.75, rock) - 0.9 * (1.0 - texture(stains, wxz * (1.0 / 4.0)).r);
+	}
 }
 """
 # Winter conifers (and roofs): needles darkened by the instance colour and baked shading, white on
