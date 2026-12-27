@@ -35,8 +35,7 @@ const LOOKS := [
 	[Color(0.95, 0.8, 0.15), Color(1.0, 0.9, 0.4), Color(0.95, 0.72, 0.1), Color(0.12, 0.11, 0.1),
 		Color(0.14, 0.12, 0.1), Color(0.95, 0.55, 0.35), 0.15, 1.6],
 ]
-const CALLS := [preload("res://assets/sounds/birds/dusk.wav"), preload("res://assets/sounds/birds/azure.wav"),
-	preload("res://assets/sounds/birds/gold.wav")]
+const Variants := preload("res://variants.gd")
 const SHADER := """
 shader_type spatial;
 render_mode cull_disabled;
@@ -97,6 +96,7 @@ var time := 0.0
 var _tops := {}  # Vector2i -> PackedVector3Array of world-space crown tops (zones never unload)
 var _model_tops: Array[Vector3] = []  # per tree model, highest leaf vertex
 var _mm: Array[MultiMesh] = []
+var _calls := [Variants.new("birds/dusk", 5), Variants.new("birds/azure", 5), Variants.new("birds/gold", 5)]  # by Species
 var _voices: Array[AudioStreamPlayer3D] = []
 var _manage_timer := 0.0
 var _call_timer := 3.0
@@ -397,12 +397,12 @@ func _call(b: Bird, pp: Vector3) -> void:
 		return
 	for v in _voices:
 		if not v.playing:
-			v.stream = CALLS[b.species]
+			v.stream = _calls[b.species].next()
 			v.position = b.pos  # this node sits at the world origin
 			v.pitch_scale = b.rng.randf_range(0.9, 1.1)
 			v.unit_size = 15.0 if flocked else 4.0
 			v.max_distance = 160.0 if flocked else 60.0
-			v.volume_db = -4.0
+			v.volume_db = -2.0
 			v.play()
 			return
 
