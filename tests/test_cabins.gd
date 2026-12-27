@@ -110,7 +110,8 @@ func _physics_process(_delta: float) -> bool:
 			quit(1)
 			return true
 		# Stand on the pier's deck 4 m out, over the water.
-		spot = site.pier[0] + Basis(Vector3.UP, site.pier[1]) * Vector3(0, 2.0, 4.0)
+		spot = site.pier[0] + Basis(Vector3.UP, site.pier[1]) * Vector3(0, 0, 4.0)
+		spot.y = w.WATER_LEVEL + 0.45 + 1.1  # feet 0.1 m above the deck: from higher the hen glides off it
 		for cell in w.missing_cells_near(spot):
 			w.add_zone(cell, w.wants_detail(spot, cell))
 		w.player.position = spot

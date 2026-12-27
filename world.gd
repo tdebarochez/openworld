@@ -415,7 +415,8 @@ func _ready() -> void:
 	player = preload("res://player.gd").new()
 	player.world = self
 	add_child(player)
-	player.position = Vector3(0, maxf(height(0, 0), WATER_LEVEL) + 2.0, 0)
+	# Feet (1 m below the centre) 0.1 m up: landed within AIR_GRACE; from higher the hen glides off.
+	player.position = Vector3(0, maxf(height(0, 0), WATER_LEVEL) + 1.1, 0)
 	seasons.setup()
 	daynight = preload("res://daynight.gd").new()
 	daynight.world = self

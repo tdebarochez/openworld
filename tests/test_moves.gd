@@ -224,6 +224,7 @@ func _run() -> void:
 	p.set_view(p.View.FIRST)
 	print("iso bank turning right %.3f rad" % iso_bank)
 	assert(iso_bank < -0.2, "no right bank in iso")
+	p.global_position = spot  # still banked, just above the platform: from up there it glides past its edge
 	for i in 600:
 		if p.is_on_floor():
 			break
@@ -253,11 +254,13 @@ func _run() -> void:
 	assert(p.tilt.rotation.x > 0.2)
 	await _frames(240)
 	assert(p.glide_speed < fast and p.velocity.y < 0.0, "a long climb should slow down and stall")
+	p.global_position = spot  # still pitched, just above the platform
 	for i in 900:
 		if p.is_on_floor():
 			break
 		await physics_frame
 	await _frames(90)
+	assert(p.is_on_floor(), "no landing after the pitch")
 	assert(absf(p.pitch) < 0.05 and absf(p.tilt.rotation.x) < 0.05, "pitch not levelled after landing")
 
 	# After the pause menu (Escape twice: open, close) the mouse stays free (headless never reports it
