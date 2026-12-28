@@ -26,16 +26,25 @@ const HILLS_FINE := 6.0  # …and in their details, as on the plains
 # Rivers (_river): the zero line of a slow noise field, carved down below WATER_LEVEL so the lakes' water
 # fills them. A line, not a slope: it winds through the plains, never stops there and crosses zones freely.
 const RIVER_OFFSET := Vector3(122000, 0, 0)  # noise is 0 at its origin: elsewhere, or a river would run over the spawn
+const MEANDER := 120.0  # strength of the bends (domain warp)…
+const MEANDER_FREQUENCY := 0.005  # …one every ~200 m: about 12 times the width, as real rivers have
 const RIVER_HALF := 8.5  # m from mid-stream to the bank on the plains…
+const RIVER_WIDER := 0.3  # …this share wider through low ground, and narrower between hills…
 const RIVER_SPRING := 4.0  # …and at the foot of the mountains, where rivers begin
 const RIVER_DEPTH := 2.6  # m under the surface mid-stream on the plains, deep enough to swim; less in proportion where it is narrower
-const RIVER_BANK := 0.32  # slope of the valley sides
-const RIVER_BLEND := 3.0  # m of height over which the valley's edge rounds into the land
-const RIVER_TOP := 11.0  # m: natural ground a river still cuts to its full depth on the plains (all of them) and in the hills…
-const RIVER_FOOT := 6.0  # …and at the foot of the mountains…
+const RIVER_BANK := 0.28  # slope of the valley sides
+const BEND := 45.0  # m: radius of a bend whose banks differ the most…
+const BEND_STEP := 12.0  # …measured over this many m each way along the stream
+const BEND_CUT := 8.0  # m the outer bank of such a bend is pushed in by, worn steep by the water…
+const BEND_BAR := 11.0  # …and the inner one starts with a beach about this many m wide
+const RIVER_RELIEF := 0.35  # share of the land's own relief left on the valley sides
+const RIVER_BLEND := 5.0  # m of height over which the valley's edge rounds into the land
+const RIVER_TOP := 18.0  # m: natural ground a river still cuts to its full depth on the plains (all of them) and in the hills…
+const RIVER_FOOT := 4.5  # …and at the foot of the mountains…
 const RIVER_CLIMB := 1.5  # …above which its bed climbs this many times as steeply as the land, to end there as a dale
-const RIVER_SLOPE := 0.0055  # per m: steeper than the field ever gets, so its value bounds the distance to the river
-const RIVER_FAR := (RIVER_HALF + (RIVER_TOP + RIVER_BLEND) / RIVER_BANK) * RIVER_SLOPE  # field value past which no valley reaches
+const RIVER_SLOPE := 0.01  # per m: steeper than the field ever gets, so its value bounds the distance to the river
+const RIVER_CURVE := 7e-5  # per m²: how fast that slope may change, for _dist()
+const RIVER_FAR := (RIVER_HALF * (1.0 + RIVER_WIDER) + BEND_BAR + (RIVER_TOP + RIVER_BLEND) / RIVER_BANK) * RIVER_SLOPE  # field value past which no valley reaches
 const TREE_LINE := 40.0  # m: no trees or bushes above; only conifers above 70 % of it
 const SNOW_LINE := 44.0  # m: peak ground (snow) above
 const VIEW_DIST := 200.0  # default view distance: zones closer than this get generated; fog is fully opaque here
@@ -374,6 +383,12 @@ func _init() -> void:
 	rivers.fractal_octaves = 3
 	rivers.fractal_gain = 0.4
 	rivers.offset = RIVER_OFFSET
+	rivers.domain_warp_enabled = true  # the meanders: the field's slow line, pushed from side to side
+	rivers.domain_warp_type = FastNoiseLite.DOMAIN_WARP_SIMPLEX
+	rivers.domain_warp_fractal_type = FastNoiseLite.DOMAIN_WARP_FRACTAL_NONE
+	rivers.domain_warp_fractal_octaves = 1  # they would still scale the amplitude
+	rivers.domain_warp_amplitude = MEANDER
+	rivers.domain_warp_frequency = MEANDER_FREQUENCY
 	erosion.world = self
 	ways.world = self
 	seasons.world = self
@@ -600,13 +615,25 @@ func uncut(x: float, z: float) -> float:
 ## then banks climbing at RIVER_BANK until they blend into the land. Only ever lowers it. `v`: the
 ## rivers' field there; past ±RIVER_FAR the ground is always `h`.
 func _river(x: float, z: float, h: float, foot: float, v: float) -> float:
-	var half := lerpf(RIVER_HALF, RIVER_SPRING, foot)
+	var half := lerpf(RIVER_HALF, RIVER_SPRING, foot) * (1.0 + RIVER_WIDER * (1.0 - 2.0 * smoothstep(1.0, 9.0, h)))
 	var base := WATER_LEVEL + RIVER_CLIMB * maxf(h - lerpf(RIVER_TOP, RIVER_FOOT, foot), 0.0)
-	var reach := half + (h + RIVER_BLEND - base) / RIVER_BANK  # m from mid-stream past which the land is as it was
+	var reach := half + BEND_BAR + (h + RIVER_BLEND - base) / RIVER_BANK  # m from mid-stream past which the land is as it was
 	if absf(v) >= reach * RIVER_SLOPE:
 		return h
-	var d := _stream_dist(x, z, v)
-	var bed := base + (RIVER_BANK * (d - half) if d > half else RIVER_DEPTH / RIVER_HALF * (d * d / half - half))
+	var a := _across(x, z, v)
+	var d := _dist(v, a.length())
+	if d >= reach:
+		return h
+	var bed := base
+	if d <= half:
+		bed += RIVER_DEPTH / RIVER_HALF * (d * d / half - half)
+	else:
+		var out := d - half  # m from the water's edge
+		var bend := _bend(x, z, v, a)
+		# Only by the water: further out both sides climb alike, whatever the bend.
+		out += (BEND_CUT if bend > 0.0 else BEND_BAR * 0.7) * bend * out / (out + BEND_BAR)
+		bed += RIVER_BANK * out
+		bed += maxf(h - base, 0.0) * RIVER_RELIEF * smoothstep(0.0, 50.0, out)
 	var k := maxf(RIVER_BLEND - absf(h - bed), 0.0)
 	return minf(h, bed) - k * k / (4.0 * RIVER_BLEND)  # smooth minimum
 
@@ -616,11 +643,26 @@ func _across(x: float, z: float, v: float) -> Vector2:
 	return Vector2(rivers.get_noise_2d(x + 2.0, z) - v, rivers.get_noise_2d(x, z + 2.0) - v) * 0.5
 
 
+## How the stream bends beside x, z, seen from there: 1 on the outer bank of a sharp bend, -1 on its inner
+## bank, 0 along a straight reach. `a`: _across() there.
+func _bend(x: float, z: float, v: float, a: Vector2) -> float:
+	var g := a.length()
+	if g < 1e-6:
+		return 0.0
+	var t := Vector2(-a.y, a.x) * (BEND_STEP / g)
+	var turn := (rivers.get_noise_2d(x + t.x, z + t.y) + rivers.get_noise_2d(x - t.x, z - t.y) - 2.0 * v) / (g * BEND_STEP * BEND_STEP)
+	return clampf(turn * signf(v) * BEND, -1.0, 1.0)
+
+
 ## Metres from x, z to mid-stream, from the field's value `v` there and its slope. The curvature term
 ## keeps it sound where the slope vanishes (two bends nearly touching: they meet in a pool).
 func _stream_dist(x: float, z: float, v: float) -> float:
-	var g := _across(x, z, v).length()
-	return 2.0 * absf(v) / (g + sqrt(g * g + 4e-5 * absf(v)) + 1e-9)
+	return _dist(v, _across(x, z, v).length())
+
+
+## The same from the length `g` of _across().
+static func _dist(v: float, g: float) -> float:
+	return 2.0 * absf(v) / (g + sqrt(g * g + RIVER_CURVE * absf(v)) + 1e-9)
 
 
 ## Ground without the mountains, `e`: continent() there. Plains (-1..9 m) → hills (±15 m, gentle: their
