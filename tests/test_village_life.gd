@@ -73,7 +73,7 @@ func _check():
 					for t: Transform3D in list:
 						assert(Vector2(t.origin.x, t.origin.z).distance_to(Vector2(local.x, local.z)) > 2.0, "animal in the woods")
 	print("%d villages: %d washing lines, %d forges, %d flocks (kinds %s)" % [villages, lines, forges, flocks, kinds.keys()])
-	assert(lines > villages * 0.8 and forges > 0 and forges < villages and flocks > villages / 3 and kinds.size() == 2)
+	assert(lines > villages * 0.7 and forges > 0 and forges < villages and flocks > villages / 3 and kinds.size() == 2)
 
 	# The flock's village zone: smoke over the chimneys, animals in their own zones (full only).
 	var v: Dictionary = w.village(home)

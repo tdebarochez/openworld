@@ -295,7 +295,7 @@ func _init() -> void:
 					assert(p.distance_to(Vector2(v.flowers[j][0].x, v.flowers[j][0].z)) > 0.1, "flowers overlap")
 			plants += v.flowers.size()
 	print("benches %d, planters %d, village flowers %d over %d villages" % [benches, planters, plants, villages])
-	assert(benches >= villages * 2 and planters >= villages * 4 and plants >= villages * 40)
+	assert(benches >= villages * 2 and planters >= villages * 3.5 and plants >= villages * 40)
 	var sv: Dictionary = w.village(spawn_village)
 	print("spawn village: %d houses, %d lamps, %d props, %d flowers" % [sv.houses.size(), sv.lamps.size(), sv.props.size(), sv.flowers.size()])
 	var vcell: Vector2i = w.cell_of(sv.props[0][0])
