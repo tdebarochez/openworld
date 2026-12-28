@@ -259,6 +259,7 @@ const LINK_OFFSETS: Array[Vector2i] = [  # squares searched for neighbours (5x5 
 enum { FREE, CLEAR, ROAD }  # layout mask: CLEAR = no trees/rocks/flowers, ROAD = dirt surface too
 const MAX_JOBS := 4  # zones built in parallel on worker threads
 const MAP_PX := 32  # map pixels per zone side (4 m per pixel)
+const LOW_SIDE := ZONE_SIZE / COARSE_RES + 1  # squares per side of a zone's `lows` (the last ones: its far edges)
 enum TreeKind { CONIFER, OAK, BIRCH }
 enum BushKind { HAZEL, HOLLY, BRAMBLE }
 # Seasons treat each BushKind like this TreeKind: hazel bare in winter, holly evergreen with snow,
@@ -1941,6 +1942,9 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var heights := PackedFloat32Array()
+	var lows := PackedFloat32Array()  # lowest ground of each COARSE_RES m square: what gfx.gd sees the water over
+	lows.resize(LOW_SIDE * LOW_SIDE)
+	lows.fill(INF)
 	var min_h := INF
 	var lay := layout(cell)
 	var mask: PackedByteArray = lay.mask
@@ -1963,6 +1967,8 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 			colors.append(road_color if mask[z * res * mn + x * res] == ROAD and h > WATER_LEVEL + 0.1 else _ground_color(h, nrm.y))
 			heights.append(h)
 			min_h = minf(min_h, h)
+			var sq := z * res / COARSE_RES * LOW_SIDE + x * res / COARSE_RES
+			lows[sq] = minf(lows[sq], h)
 	var trees := tree_transforms(cell, mask)
 	var rocks := rock_transforms(cell, mask) if full else []
 	for k in rocks.size():
@@ -2000,7 +2006,7 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 	var flw := flower_transforms(cell, mask) if full else []
 	for k in flw.size():
 		flw[k].append_array(lay.flowers[k])  # village beds share the wild flowers' MultiMesh
-	return {"cell": cell, "density": dens, "detail": detail, "arrays": arrays, "heights": heights, "min_h": min_h, "trees": trees,
+	return {"cell": cell, "density": dens, "detail": detail, "arrays": arrays, "heights": heights, "min_h": min_h, "lows": lows, "trees": trees,
 		"rocks": rocks, "flowers": flw, "houses": lay.houses, "cabins": lay.cabins,
 		"bushes": bushes, "landmarks": lay.landmarks, "features": lay.features,
 		"lamps": lay.lamps if full else ([] as Array[Transform3D]), "props": lay.props if full else [],
@@ -2206,7 +2212,9 @@ func _attach_zone(d: Dictionary) -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # hundreds of tiny plants
 			zone.add_child(mmi)
 
+	zone.set_meta(&"lows", d.lows)
 	if d.min_h < WATER_LEVEL:
+		zone.set_meta(&"wet", true)
 		var water := MeshInstance3D.new()
 		water.mesh = water_near if d.detail == Detail.FULL else water_far
 		water.extra_cull_margin = 1.0  # the waves

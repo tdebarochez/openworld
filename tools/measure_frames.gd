@@ -21,6 +21,7 @@ const ELEMENTS := {  # ms
 	"poule": 0.5, "autres objets": 0.5, "ombres du soleil": 3.0}
 const HOUR := 10.0
 const SHAFTS_HOUR := 19.0  # the sun shafts only show while the sun is low
+const SQUARE := 15.5  # m from the middle of the village
 const TURN := 0.02  # rad per frame, back and forth: the motion blur has nothing to do in a still view
 const ROUNDS := 5  # off / on pairs per option; the median is kept
 const SETTLE := 12  # frames dropped after a change (shaders compile, the graphics card catches up)
@@ -98,6 +99,19 @@ func _nearest(site: Callable, centre: Callable) -> Dictionary:
 			if s and (best.is_empty() or centre.call(s).length() < centre.call(best).length()):
 				best = s
 	return best
+
+
+## The heading, seen from SQUARE m out, with no house on the way to the middle of the village: a fixed spot
+## ends up inside one when the villages change.
+func _clear_side(village: Dictionary) -> float:
+	for i in 16:
+		var yaw := PI / 4 + TAU * i / 16
+		var clear := true
+		for r in int(SQUARE) + 1:
+			clear = clear and not w.in_house(village.centre + r * Vector2(sin(yaw), cos(yaw)), village.houses, 1.5)
+		if clear:
+			return yaw
+	return PI / 4
 
 
 ## {"off": ms, "default": ms, "all": ms, option key: ms added} at the current place.
@@ -199,14 +213,15 @@ func _run() -> void:
 	await _wait(10)
 	print("window %s" % get_window().size)
 
-	var village: Vector2 = _nearest(w.village_site, func(s): return s.centre).centre
-	await _go(village + Vector2(11, 11), PI / 4)
+	var village := _nearest(w.village, func(s): return s.centre)
+	var yaw := _clear_side(village)
+	await _go(village.centre + SQUARE * Vector2(sin(yaw), cos(yaw)), yaw)
 	var elements := {}
 	if not web:
 		elements = await _measure_elements()
 	var a: Dictionary = await _measure()
-	var cabin := _nearest(w.cabin_site, func(s): return Vector2(s.pier[0].x, s.pier[0].z))
-	var yaw: float = cabin.pier[1]  # +Z towards the water; the camera looks along -Z
+	var cabin := _nearest(w.cabin_site, func(s): return Vector2(s.pier[0].x, s.pier[0].z) if s.pier else Vector2.INF)
+	yaw = cabin.pier[1]  # +Z towards the water; the camera looks along -Z
 	var shore := Vector2(cabin.pier[0].x, cabin.pier[0].z)
 	await _go(shore + Vector2(4, -1).rotated(-yaw), yaw + PI)
 	var b: Dictionary = await _measure()
