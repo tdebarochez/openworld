@@ -43,6 +43,9 @@ const MIRROR_SCALE := 0.5  # of the window's resolution
 const RAYS := 128
 const RAY_STEP := 8.0  # m, or RAY_GROWTH of the distance
 const RAY_GROWTH := 0.04
+const RAY_FINE := 0.5  # of those steps, to look again at water found only…
+const RAY_FAR := 0.8  # …past this share of the view distance: the wide steps miss crests hiding it, and in that
+# fog a gap between two rays may go unseen
 const RAY_BUDGET := 200  # steps per frame: about 16 frames all round at the default view distance…
 const RAY_PER_M := 400.0  # …and more when moving fast (gliding): all round at least every 8 m there
 const RAY_LIFT := 0.5  # m above the camera: water about to show over a crest is found ahead of time
@@ -95,7 +98,8 @@ var _ray := 0  # the next one
 var _rays_known := 0  # cast since the last camera cut
 var _eye := Vector3.INF  # of the last frame
 var _steps: Array[Vector3] = []  # along a ray: distance of the near and far end, height of the waves there
-var _reach := 0.0  # m, of _steps
+var _fine_steps: Array[Vector3] = []  # the same, RAY_FINE
+var _reach := 0.0  # m, of both
 
 
 static func available(option: Array) -> bool:
@@ -338,13 +342,9 @@ func _water_in_view(cam: Camera3D) -> bool:
 	var reach := minf(env.fog_depth_end, cam.far) if env.fog_enabled else cam.far  # the fog hides all past its end
 	if reach != _reach:
 		_reach = reach
-		_steps.clear()
+		_steps = _split(reach, 1.0)
+		_fine_steps = _split(reach, RAY_FINE)
 		_rays_known = 0
-		var near := 0.0
-		while near < reach:
-			var far := minf(near + maxf(RAY_STEP, near * RAY_GROWTH), reach)
-			_steps.append(Vector3(near, far, Water.crest(near)))
-			near = far
 	var eye := cam.global_position + Vector3.UP * RAY_LIFT
 	if cam.projection == Camera3D.PROJECTION_ORTHOGONAL:  # iso: from right above the middle of the picture, nothing hides
 		var back := cam.global_basis.z
@@ -374,16 +374,26 @@ func _water_in_view(cam: Camera3D) -> bool:
 	return false
 
 
+static func _split(reach: float, scale: float) -> Array[Vector3]:
+	var steps: Array[Vector3] = []
+	var near := 0.0
+	while near < reach:
+		var far := minf(near + maxf(RAY_STEP, near * RAY_GROWTH) * scale, reach)
+		steps.append(Vector3(near, far, Water.crest(near)))
+		near = far
+	return steps
+
+
 ## Looks for water from `eye` along ray `i`: it shows where the slope down to it is above the slopes to
 ## all the ground before. Returns the number of steps taken.
-func _cast(i: int, eye: Vector3) -> int:
+func _cast(i: int, eye: Vector3, steps := _steps) -> int:
 	var dir := Vector2.from_angle(TAU * i / RAYS)
 	var size: float = world.ZONE_SIZE
 	var square: float = world.COARSE_RES
 	var side: int = world.LOW_SIDE
 	var from := Vector2(eye.x, eye.z) + Vector2.ONE * size / 2.0
 	var h: float = eye.y - world.WATER_LEVEL
-	var last := (_steps[0].z - h) / _reach  # no water can show above this slope
+	var last := (steps[0].z - h) / _reach  # no water can show above this slope
 	var slope := -INF  # the steepest up to here
 	var cell := Vector2i.MAX
 	var lows: PackedFloat32Array
@@ -392,7 +402,7 @@ func _cast(i: int, eye: Vector3) -> int:
 	var end := 0.0
 	var n := 0
 	var share := 0.25 if i % 2 else 0.75  # of a step: every other ray looks between its neighbours' points
-	for s in _steps:
+	for s in steps:
 		n += 1
 		var p := from + dir * lerpf(s.x, s.y, share)
 		var c := Vector2i((p / size).floor())
@@ -410,6 +420,8 @@ func _cast(i: int, eye: Vector3) -> int:
 		slope = maxf(slope, (low - h) / (maxf(s.x, 1.0) if low < h else s.y))
 		if slope > last:
 			break
+	if end > 0.0 and first > RAY_FAR * _reach and is_same(steps, _steps):
+		return n + _cast(i, eye, _fine_steps)
 	if end > 0.0:
 		var o := Vector3(eye.x, world.WATER_LEVEL, eye.z)
 		var a := dir.rotated(-PI / RAYS)
