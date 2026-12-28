@@ -158,7 +158,7 @@ func _check_villages():
 			for d in w.LINK_OFFSETS:
 				var line: PackedVector2Array = w.road(g, g + d)
 				var over: Array = w.road_bridges(g, g + d)
-				assert(over.size() <= w.ROAD_BRIDGES * 2 and (over.is_empty() or not line.is_empty()))
+				assert(over.size() <= w.ROAD_BRIDGES and (over.is_empty() or not line.is_empty()))
 				if line.is_empty():
 					continue
 				any = true

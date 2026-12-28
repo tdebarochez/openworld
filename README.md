@@ -14,6 +14,7 @@ Le monde se génère au fil des déplacements : prairies, forêts, rivières, la
 - **Les paysages** : prairies, forêts de trois essences, bosquets en lisière, lacs et fleurs.
 - **Le relief** : sur l'ensemble du monde, environ 60 % de plaines et de collines habitables, 30 % d'océans, de lacs et de rivières, et 10 % de domaines enneigés toute l'année. Océans et massifs s'étendent sur un kilomètre ou plus. Les montagnes montent en pente douce, d'environ 18° en moyenne, jusqu'à une centaine de mètres. Depuis le point de départ, un océan et un massif sont à moins d'un kilomètre.
 - **Les rivières** : elles serpentent dans les plaines et les collines, d'un lac ou d'un océan à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des montagnes, sans les entailler. Les routes les franchissent sur des ponts de pierre.
+- **Les chemins** : ils relient les villages voisins en suivant le relief, contournent les forêts de clairière en clairière, les lacs et les autres villages. Deux chemins qui vont du même côté se rejoignent.
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
   - des chats sur les bancs ;
@@ -246,6 +247,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `daynight.gd` | Heure du jour, soleil, lune, ciel, étoiles, étalonnage des couleurs |
 | `seasons.gd` | Saisons : couleurs, feuillage, neige, fleurs |
 | `weather.gd` | Météo, pluie, neige, orages |
+| `roads.gd` | Tracé des chemins entre les villages : le moins de montées et de forêt possible |
 | `erosion.gd` | Érosion hydraulique des montagnes : ravines et vallées |
 | `water.gd` | Eau des océans, des lacs et des rivières : vagues de Gerstner, écume sur les crêtes |
 | `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |
