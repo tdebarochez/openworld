@@ -5,19 +5,34 @@ extends Node3D
 const Photo := preload("res://photo.gd")
 const ZONE_SIZE := 128  # metres per side; 1 m grid so HeightMapShape3D needs no scaling
 const WATER_LEVEL := 0.0
-const MOUNTAIN := 34.0  # m added on the highest hills (height()): ~65 m summits instead of ~32
-const MOUNTAIN_FROM := 0.05  # broad-noise values over which that rise ramps in: above every shore,
-const MOUNTAIN_TOP := 0.7  # and as wide as that allows, for gentler flanks
+# The large shapes: one very slow noise field (continent()), from the oceans' floor at its lowest values to the
+# snowfields at its highest, with the plains and hills in between. Over the endless world about 30 % is under
+# water (lakes and rivers included) and 10 % above SNOW_LINE: tests/test_relief.gd.
+const LAND_OFFSET := Vector3(192000, 12000, 0)  # a spawn on the plains, with a sea and a snowfield within a walk
+const SEA_FROM := -0.07  # continent() values between which the ground sinks…
+const SEA_TO := -0.42
+const SEA_DEPTH := 24.0  # …by this many m
+const FOOT_FROM := 0.1  # …between which the plains turn into the mountains' foothills…
+const FOOT_TO := 0.25
+const MOUNTAIN_FROM := 0.19  # …and between which the mountains rise…
+const MOUNTAIN_TO := 0.57
+const MOUNTAIN := 62.0  # …by this many m: wide enough for slopes around 15 %
+const PEAKS := 0.2  # share of that rise the massifs' own crests and hollows add or take
+const EROSION_FROM := 2.0  # m above the water where the erosion starts to count…
+const EROSION_SHARE := 0.7  # …and the share of the height over that it may take at most
+const HILLS := 18.0  # m the hills go up and down by, in their large shape only…
+const HILLS_UP := 7.0  # …from ground this much higher than the plains: most of them stay above the water
+const HILLS_FINE := 6.0  # …and in their details, as on the plains
 # Rivers (_river): the zero line of a slow noise field, carved down below WATER_LEVEL so the lakes' water
 # fills them. A line, not a slope: it winds through the plains, never stops there and crosses zones freely.
 const RIVER_OFFSET := Vector3(122000, 0, 0)  # noise is 0 at its origin: elsewhere, or a river would run over the spawn
 const RIVER_HALF := 8.5  # m from mid-stream to the bank on the plains…
-const RIVER_SPRING := 4.0  # …and in the hills, where rivers begin
+const RIVER_SPRING := 4.0  # …and at the foot of the mountains, where rivers begin
 const RIVER_DEPTH := 2.6  # m under the surface mid-stream on the plains, deep enough to swim; less in proportion where it is narrower
 const RIVER_BANK := 0.32  # slope of the valley sides
 const RIVER_BLEND := 3.0  # m of height over which the valley's edge rounds into the land
-const RIVER_TOP := 9.0  # m: natural ground a river still cuts to its full depth on the plains (all of them)…
-const RIVER_FOOT := 4.0  # …and in the hills…
+const RIVER_TOP := 11.0  # m: natural ground a river still cuts to its full depth on the plains (all of them) and in the hills…
+const RIVER_FOOT := 6.0  # …and at the foot of the mountains…
 const RIVER_CLIMB := 1.5  # …above which its bed climbs this many times as steeply as the land, to end there as a dale
 const RIVER_SLOPE := 0.0055  # per m: steeper than the field ever gets, so its value bounds the distance to the river
 const RIVER_FAR := (RIVER_HALF + (RIVER_TOP + RIVER_BLEND) / RIVER_BANK) * RIVER_SLOPE  # field value past which no valley reaches
@@ -121,7 +136,8 @@ const BUSH_EDGE := 0.15  # forest() band (~6 m) outside the edge (0) where bushe
 const ROCK_ATTEMPTS := 40  # ~6 rocks per zone on plains, ~30 in hills
 const ROCK_KINDS := 5  # tools/make_rocks.py; rock_3 is a pebble (no collision)
 const FLOWER_CLUSTERS := 40  # flower beds tried per zone; about half fit their species' habitat
-const VILLAGE_GRID := 280.0  # one candidate village per 280 m square, kept only on flat plains…
+const VILLAGE_GRID := 280.0  # one candidate village per 280 m square, kept only on flat ground of the plains and low hills…
+const VILLAGE_TRIES := 3  # spots tried per square, in the plains or the hills, never in the mountains
 const VILLAGE_SPACING := 200.0  # …and this far from every other village centre (< VILLAGE_GRID)
 const VILLAGE_BANK := 55.0  # m from mid-stream to the nearest village centre: its houses stay out of the valley
 const HOUSE_KINDS := 6  # tools/make_houses.py: 0-2 medieval, 3-5 chalets
@@ -231,7 +247,7 @@ const SAINTS := ["Martin", "Jory", "Brice", "Aubin", "Amans", "Géraud", "Fiacre
 const ROAD_HALF := 2.0  # road half-width, metres
 const ROAD_LINKS := 2  # each village gets a road to its nearest villages…
 const ROAD_MAX := 900.0  # …within this distance
-const ROAD_BRIDGES := 2  # rivers one road may cross in a row
+const ROAD_BRIDGES := 4  # most bridges on one road
 const RIVER_BRIDGE_GRID := 64.0  # one possible crossing per square of a river (river_bridge)
 const BRIDGE_RUN := 2.5  # m of straight road before and after a bridge
 const LINK_OFFSETS: Array[Vector2i] = [  # squares searched for neighbours (5x5 minus the centre)
@@ -243,6 +259,7 @@ const LINK_OFFSETS: Array[Vector2i] = [  # squares searched for neighbours (5x5 
 enum { FREE, CLEAR, ROAD }  # layout mask: CLEAR = no trees/rocks/flowers, ROAD = dirt surface too
 const MAX_JOBS := 4  # zones built in parallel on worker threads
 const MAP_PX := 32  # map pixels per zone side (4 m per pixel)
+const LOW_SIDE := ZONE_SIZE / COARSE_RES + 1  # squares per side of a zone's `lows` (the last ones: its far edges)
 signal tree_level_changed  # other crowns: birds.gd perches on them
 
 enum TreeKind { CONIFER, OAK, BIRCH }
@@ -263,8 +280,10 @@ var jobs := {}  # Vector2i -> {task: int, data: Dictionary} for zones being buil
 var threaded := OS.has_feature("threads")  # false in the web export (no-threads build)
 var noise := FastNoiseLite.new()
 var broad := FastNoiseLite.new()  # `noise` without its fine octaves: the hills' large shape (mountains)
+var land := FastNoiseLite.new()  # oceans, plains and mountains (continent)
 var rivers := FastNoiseLite.new()  # its zero line is where the rivers run (_river)
 var erosion := preload("res://erosion.gd").new()  # ravines in the mountains, part of height()
+var ways := preload("res://roads.gd").new()  # finds the roads' ways
 var seasons := preload("res://seasons.gd").new()
 var terrain_mat: ShaderMaterial = seasons.terrain_mat  # recolours the vertex colours per season
 var ground: Array = seasons.GROUND[seasons.Season.SUMMER]  # sand, rock, peak, grass, road: baked into the terrain
@@ -350,12 +369,18 @@ func _init() -> void:
 	broad.seed = noise.seed
 	broad.frequency = noise.frequency
 	broad.fractal_octaves = 2
+	land.seed = noise.seed + 20
+	land.frequency = 0.0003  # ~3 km from one massif or ocean to the next
+	land.fractal_octaves = 3
+	land.fractal_gain = 0.4
+	land.offset = LAND_OFFSET
 	rivers.seed = noise.seed + 10
 	rivers.frequency = 0.0008
 	rivers.fractal_octaves = 3
 	rivers.fractal_gain = 0.4
 	rivers.offset = RIVER_OFFSET
 	erosion.world = self
+	ways.world = self
 	seasons.world = self
 	add_child(seasons)
 	water_mat.albedo_color = Color(seasons.colour("water"), 0.75)
@@ -556,35 +581,38 @@ func _ready() -> void:
 
 
 func height(x: float, z: float) -> float:
-	var hill := hilliness(x, z)
-	var up := _uplift(x, z, hill) if hill > 0.2 else 0.0  # saves the calls: this runs ~25,000 times per zone
-	var h := _hills(x, z, hill) + up
+	var e := land.get_noise_2d(x, z)  # once for all: this runs ~25,000 times per zone
+	var hill := _hilliness(x, z, e)
+	var up := _rise(x, z, e)
+	var h := _hills(x, z, hill, e) + up
 	var v := rivers.get_noise_2d(x, z)
 	if v < RIVER_FAR and v > -RIVER_FAR:
-		h = _river(x, z, h, hill, v)
-	# Eroded mountains; it only moves what was raised, so everything below them stays as it was.
-	return h + clampf(erosion.at(x, z), -up, up) if up > 0.0 else h
+		h = _river(x, z, h, _foot(e), v)
+	# Eroded mountains; it only moves what was raised, so everything below them stays as it was, and never
+	# the ground close to the water: shores are where bare() has them, and roads found with it stay dry.
+	var most := minf(up, (h - WATER_LEVEL - EROSION_FROM) * EROSION_SHARE)
+	return h + clampf(erosion.at(x, z), -most, most) if most > 0.0 else h
 
 
 ## height() without the erosion: the same outside the mountains (shores included). For the searches that
 ## reach far (roads, landmarks), which would otherwise wait for the erosion of kilometres of mountains.
 func bare(x: float, z: float) -> float:
-	var hill := hilliness(x, z)
-	return _river(x, z, _hills(x, z, hill) + _uplift(x, z, hill), hill, rivers.get_noise_2d(x, z))
+	var e := land.get_noise_2d(x, z)
+	return _river(x, z, _hills(x, z, _hilliness(x, z, e), e) + _rise(x, z, e), _foot(e), rivers.get_noise_2d(x, z))
 
 
-## bare() before the rivers were carved: where it is under WATER_LEVEL there is a lake, not a river.
+## bare() before the rivers were carved: where it is under WATER_LEVEL there is a lake or a sea, not a river.
 func uncut(x: float, z: float) -> float:
-	var hill := hilliness(x, z)
-	return _hills(x, z, hill) + _uplift(x, z, hill)
+	var e := land.get_noise_2d(x, z)
+	return _hills(x, z, _hilliness(x, z, e), e) + _rise(x, z, e)
 
 
-## Natural ground `h` (hilliness `hill`) with the river valley through it: a rounded bed under the water,
+## Natural ground `h` (`foot`: _foot() there) with the river valley through it: a rounded bed under the water,
 ## then banks climbing at RIVER_BANK until they blend into the land. Only ever lowers it. `v`: the
 ## rivers' field there; past ±RIVER_FAR the ground is always `h`.
-func _river(x: float, z: float, h: float, hill: float, v: float) -> float:
-	var half := lerpf(RIVER_HALF, RIVER_SPRING, hill)
-	var base := WATER_LEVEL + RIVER_CLIMB * maxf(h - lerpf(RIVER_TOP, RIVER_FOOT, hill), 0.0)
+func _river(x: float, z: float, h: float, foot: float, v: float) -> float:
+	var half := lerpf(RIVER_HALF, RIVER_SPRING, foot)
+	var base := WATER_LEVEL + RIVER_CLIMB * maxf(h - lerpf(RIVER_TOP, RIVER_FOOT, foot), 0.0)
 	var reach := half + (h + RIVER_BLEND - base) / RIVER_BANK  # m from mid-stream past which the land is as it was
 	if absf(v) >= reach * RIVER_SLOPE:
 		return h
@@ -606,23 +634,48 @@ func _stream_dist(x: float, z: float, v: float) -> float:
 	return 2.0 * absf(v) / (g + sqrt(g * g + 4e-5 * absf(v)) + 1e-9)
 
 
-func _hills(x: float, z: float, hill: float) -> float:
-	var n := noise.get_noise_2d(x, z)
-	return lerpf(n * 6.0 + 4.0, n * 35.0 + 5.0, hill)  # plains (-1..9 m) → hills (±20 m)
+## Ground without the mountains, `e`: continent() there. Plains (-1..9 m) → hills (±15 m, gentle: their
+## large shape makes most of their height), all sinking under the oceans.
+func _hills(x: float, z: float, hill: float, e: float) -> float:
+	var h := noise.get_noise_2d(x, z) * HILLS_FINE + 4.0
+	if hill > 0.0:
+		h += (broad.get_noise_2d(x, z) * HILLS + HILLS_UP) * hill
+	return h - SEA_DEPTH * smoothstep(SEA_FROM, SEA_TO, e)
 
 
-## Mountains: the hills' broad crests raised by up to MOUNTAIN m, twice as high at the top. Only the
-## large-scale shape is raised (wide massifs, slopes ~1.5x steeper, not 2x), and nothing where
-## hilliness ≤ 0.2 or below the crests: plains, villages, lakes and shores stay as they were.
+## Metres the mountains raise the ground by: 0 wherever hilliness ≤ 0.2 (plains, villages).
 func _uplift(x: float, z: float, hill: float) -> float:
-	if hill <= 0.2:
+	return _rise(x, z, land.get_noise_2d(x, z)) if hill > 0.2 else 0.0
+
+
+## _uplift() from continent()'s value `e`. Whole massifs rise over hundreds of metres, so their flanks
+## stay gentle and their heights are wide snowfields; the crests on them are the hills' own.
+func _rise(x: float, z: float, e: float) -> float:
+	if e <= MOUNTAIN_FROM:
 		return 0.0
-	return MOUNTAIN * smoothstep(0.2, 1.0, hill) * smoothstep(MOUNTAIN_FROM, MOUNTAIN_TOP, broad.get_noise_2d(x, z))
+	return MOUNTAIN * smoothstep(MOUNTAIN_FROM, MOUNTAIN_TO, e) * (1.0 + PEAKS * broad.get_noise_2d(x, z))
 
 
-## 0 = plain, 1 = hills. Very low frequency (regions of ~1 km), sampled far from the height noise.
+## Where x, z is between the bottom of the oceans (< SEA_TO) and the heart of the mountains (> MOUNTAIN_TO).
+func continent(x: float, z: float) -> float:
+	return land.get_noise_2d(x, z)
+
+
+## 0 = plain, 1 = hills. Very low frequency (regions of ~1 km), sampled far from the height noise; always
+## hills at the foot of the mountains.
 func hilliness(x: float, z: float) -> float:
-	return smoothstep(-0.15, 0.15, noise.get_noise_2d(x * 0.3 + 20000.0, z * 0.3))
+	return _hilliness(x, z, land.get_noise_2d(x, z))
+
+
+## 0 on the plains and hills, 1 in the mountains, from continent()'s value `e`.
+func _foot(e: float) -> float:
+	return smoothstep(FOOT_FROM, FOOT_TO, e)
+
+
+func _hilliness(x: float, z: float, e: float) -> float:
+	if e >= FOOT_TO:
+		return 1.0
+	return maxf(smoothstep(-0.15, 0.15, noise.get_noise_2d(x * 0.3 + 20000.0, z * 0.3)), _foot(e))
 
 
 ## Normal from the global field (not the mesh) so lighting matches across zone edges.
@@ -764,21 +817,23 @@ func _village_site(g: Vector2i) -> Dictionary:
 	return s
 
 
-## The candidate spot of square `g` before spacing: {} unless the dice say yes and it's a dry flat plain.
+## The candidate spot of square `g` before spacing: {} unless the dice say yes and it's dry flat ground out of the mountains.
 func _village_spot(g: Vector2i) -> Dictionary:
 	var h := hash(Vector3i(noise.seed + 3, g.x, g.y))
 	if h % 10 >= 7:
 		return {}
-	var c := (Vector2(g) + Vector2(0.1 + 0.8 * float((h >> 8) & 0xFF) / 255.0,
-		0.1 + 0.8 * float((h >> 16) & 0xFF) / 255.0)) * VILLAGE_GRID
-	# On this bank of a river too close by, else on the other one, never out of the square (_village_site's
-	# spacing counts on it).
-	var side := 1.0 if rivers.get_noise_2d(c.x, c.y) >= 0.0 else -1.0
-	for bank: float in [side, -side]:
-		var q := _off_river(c, bank)
-		if q.is_finite() and Vector2i((q / VILLAGE_GRID).floor()) == g and hilliness(q.x, q.y) <= 0.2 \
-				and height(q.x, q.y) >= WATER_LEVEL + 1.5 and _normal(q.x, q.y).y >= 0.95:
-			return {"centre": q, "seed": h}
+	for i in VILLAGE_TRIES:
+		var o := h if i == 0 else hash(Vector4i(noise.seed + 3, g.x, g.y, i))
+		var c := (Vector2(g) + Vector2(0.1 + 0.8 * float((o >> 8) & 0xFF) / 255.0,
+			0.1 + 0.8 * float((o >> 16) & 0xFF) / 255.0)) * VILLAGE_GRID
+		# On this bank of a river too close by, else on the other one, never out of the square
+		# (_village_site's spacing counts on it).
+		var side := 1.0 if rivers.get_noise_2d(c.x, c.y) >= 0.0 else -1.0
+		for bank: float in [side, -side]:
+			var q := _off_river(c, bank)
+			if q.is_finite() and Vector2i((q / VILLAGE_GRID).floor()) == g and continent(q.x, q.y) <= MOUNTAIN_FROM \
+					and height(q.x, q.y) >= WATER_LEVEL + 1.5 and _normal(q.x, q.y).y >= 0.95:
+				return {"centre": q, "seed": h}
 	return {}
 
 
@@ -979,9 +1034,9 @@ static func _near_line(p: Vector2, lines: Array, r: float) -> bool:
 	return false
 
 
-## Dirt road between neighbouring villages a and b as a polyline (world x/z), gently curved; empty when
-## either village is missing or the road would cross a lake, a steep slope or a river nowhere fit for a
-## bridge. road(a, b) == road(b, a).
+## Dirt road between neighbouring villages a and b as a polyline (world x/z), following the relief and
+## going round the forests (roads.gd); empty when either village is missing or there is no way round the
+## lakes and steep slopes, or over the rivers. road(a, b) == road(b, a).
 func road(a: Vector2i, b: Vector2i) -> PackedVector2Array:
 	return _route(a, b).line
 
@@ -1014,68 +1069,25 @@ func _nearest_villages(g: Vector2i) -> Array:
 func _road(a: Vector2i, b: Vector2i) -> Dictionary:
 	var va := village_site(a)
 	var vb := village_site(b)
-	if not (va.is_empty() or vb.is_empty()) and (b in _nearest_villages(a) or a in _nearest_villages(b)):
-		var p0: Vector2 = va.centre
-		var p2: Vector2 = vb.centre
-		var bend := float(hash(Vector4i(noise.seed + 4, a.x, a.y, b.x * 7 + b.y)) & 0xFF) / 255.0 - 0.5
-		# Everyone looking for the roads around looks this far from the villages (layout, _roads_near).
-		var bb := Rect2(p0, Vector2.ZERO).expand(p2).grow(p0.distance_to(p2) * 0.25)
-		for side in [0.4, -0.4]:  # bent the other way if need be: a river's banks leave fewer ways through
-			var r := _trace(p0, (p0 + p2) / 2.0 + (p2 - p0).orthogonal() * bend * side, p2, ROAD_BRIDGES)
-			if not r.is_empty() and Array(r.line).all(func(p): return bb.has_point(p)):
-				return r
-	return {"line": PackedVector2Array(), "bridges": []}
+	if va.is_empty() or vb.is_empty() or not (b in _nearest_villages(a) or a in _nearest_villages(b)):
+		return {"line": PackedVector2Array(), "bridges": []}
+	var bounds := road_bounds(va.centre, vb.centre)
+	var others := []
+	var around := bounds.grow(VILLAGE_REACH)
+	var lo := Vector2i((around.position / VILLAGE_GRID).floor())
+	var hi := Vector2i((around.end / VILLAGE_GRID).floor())
+	for gx in range(lo.x, hi.x + 1):
+		for gz in range(lo.y, hi.y + 1):
+			var g := Vector2i(gx, gz)
+			if g != a and g != b and not village_site(g).is_empty():
+				others.append(village_site(g).centre)
+	return ways.find(va.centre, vb.centre, bounds, others, ROAD_BRIDGES)
 
 
-## Road along the quadratic Bézier p0, p1, p2: {"line", "bridges"}, or {} where it can't go. At a river it
-## turns to one of the nearest bridges, straight over it, and on to p2 along a new curve; at most
-## `bridges` times.
-func _trace(p0: Vector2, p1: Vector2, p2: Vector2, bridges: int) -> Dictionary:
-	var step := maxi(1, ceili(p0.distance_to(p2) / 16.0 / 4.0))  # samples ≤ ~4 m apart, one in `step` kept
-	var pts := PackedVector2Array()
-	for i in 16 * step + 1:
-		var t := i / (16.0 * step)
-		pts.append(p0.lerp(p1, t).lerp(p1.lerp(p2, t), t))
-	var line := PackedVector2Array()
-	for i in pts.size():
-		var p := pts[i]
-		if bare(p.x, p.y) < WATER_LEVEL + 0.5:
-			var j := i
-			while j < pts.size() and bare(pts[j].x, pts[j].y) < WATER_LEVEL + 0.5:
-				if uncut(pts[j].x, pts[j].y) < WATER_LEVEL + 0.5:
-					return {}  # a lake
-				j += 1
-			return _cross(p0, pts[(i + j) / 2], p2, bridges) if bridges > 0 else {}
-		if i % step == 0:
-			if _normal(p.x, p.y, bare).y < 0.85:  # steep slope
-				return {}
-			line.append(p)
-	return {"line": line, "bridges": []}
-
-
-## _trace()'s road from p0 to p2 over the river it meets at `ford`.
-func _cross(p0: Vector2, ford: Vector2, p2: Vector2, bridges: int) -> Dictionary:
-	var g := Vector2i((ford / RIVER_BRIDGE_GRID).floor())
-	var near := []
-	for dx in range(-1, 2):
-		for dz in range(-1, 2):
-			var b := river_bridge(g + Vector2i(dx, dz))
-			if not b.is_empty():
-				near.append([ford.distance_to(Vector2(b.pos.x, b.pos.z)), b])
-	near.sort_custom(func(a, b): return a[0] < b[0])
-	for e in near.slice(0, 4):
-		var c := Vector2(e[1].pos.x, e[1].pos.z)
-		var d := Vector2(cos(e[1].yaw), -sin(e[1].yaw))  # along the deck, the way the road goes
-		d *= 1.0 if d.dot(p2 - p0) > 0.0 else -1.0
-		var on: Vector2 = c - d * (BRIDGE_END * e[1].scale + BRIDGE_RUN)
-		var off: Vector2 = c + d * (BRIDGE_END * e[1].scale + BRIDGE_RUN)
-		var before := _trace(p0, on - d * on.distance_to(p0) * 0.4, on, bridges - 1)
-		if before.is_empty():
-			continue
-		var after := _trace(off, off + d * off.distance_to(p2) * 0.4, p2, bridges - 1)
-		if not after.is_empty():
-			return {"line": before.line + after.line, "bridges": before.bridges + [e[1]] + after.bridges}
-	return {}
+## Where the road between villages centred at `a` and `b` may go. Everyone looking for the roads around
+## looks this far from the villages (layout, _roads_near).
+static func road_bounds(a: Vector2, b: Vector2) -> Rect2:
+	return Rect2(a, Vector2.ZERO).expand(b).grow(a.distance_to(b) * 0.25)
 
 
 ## The one place roads may cross a river in the RIVER_BRIDGE_GRID square `g`: a stone bridge square to the
@@ -1105,9 +1117,11 @@ func _river_bridge(g: Vector2i) -> Dictionary:
 		var c: Vector2 = p + d * (bank[1] - bank[0]) / 2.0
 		var sx := 0.6
 		while sx < 1.21:  # the shortest that rests on both banks
-			var b := _bridge_fit(c, d, sx) if 13.0 * sx > (bank[0] + bank[1]) / 2.0 else {}
+			var b := _bridge_fit(c, d, sx, bare) if 13.0 * sx > (bank[0] + bank[1]) / 2.0 else {}
 			if not b.is_empty():
-				return b
+				# bare() is the ground to within its rise (height()): not among the mountains, then.
+				var ends := [c - d * BRIDGE_END * sx, c + d * BRIDGE_END * sx]
+				return b if ends.all(func(q): return _uplift(q.x, q.y, hilliness(q.x, q.y)) < 0.05) else {}
 			sx += 0.05
 	return {}
 
@@ -1227,8 +1241,7 @@ func _roads_near(p: Vector2, r: float) -> Array:
 				var sb := village_site(g + d)
 				if d.x < 0 or (d.x == 0 and d.y < 0) or sb.is_empty():
 					continue  # each pair once
-				var bb := Rect2(sa.centre, Vector2.ZERO).expand(sb.centre)
-				if bb.grow(sa.centre.distance_to(sb.centre) * 0.25 + r).has_point(p):
+				if road_bounds(sa.centre, sb.centre).grow(r).has_point(p):
 					out.append(road(g, g + d))
 	return out
 
@@ -1411,11 +1424,11 @@ func _bridge_site(inner: Rect2, rng: RandomNumberGenerator, roads: Array) -> Dic
 
 
 ## The stone bridge centred on `c` over the water along the unit vector `d`, stretched by `sx`: {"pos",
-## "yaw", "scale"}, or {} unless both its ramps meet the banks.
-func _bridge_fit(c: Vector2, d: Vector2, sx: float) -> Dictionary:
+## "yaw", "scale"}, or {} unless both its ramps meet the banks. `level`: height(), or bare().
+func _bridge_fit(c: Vector2, d: Vector2, sx: float, level: Callable = height) -> Dictionary:
 	var at := func(s: float, w: float) -> float:
 		var q: Vector2 = c + d * s * sx + d.orthogonal() * w
-		return height(q.x, q.y) - WATER_LEVEL
+		return level.call(q.x, q.y) - WATER_LEVEL
 	if at.call(0.0, 0.0) > -0.1 or at.call(0.0, 6.0) > -0.1 or at.call(0.0, -6.0) > -0.1:
 		return {}
 	# Foot above the water (e): on the lower bank, raised until the deck clears the ground by 0.35 m.
@@ -1521,8 +1534,7 @@ func layout(cell: Vector2i) -> Dictionary:
 				var sb := village_site(g + d)
 				if sb.is_empty():
 					continue
-				var bb := Rect2(sa.centre, Vector2.ZERO).expand(sb.centre)
-				if not bb.grow(sa.centre.distance_to(sb.centre) * 0.25).intersects(rect):
+				if not road_bounds(sa.centre, sb.centre).intersects(rect):
 					continue  # can't reach this zone, skip before sampling the road
 				var line := road(g, g + d)
 				for b in road_bridges(g, g + d):
@@ -1941,6 +1953,9 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var heights := PackedFloat32Array()
+	var lows := PackedFloat32Array()  # lowest ground of each COARSE_RES m square: what gfx.gd sees the water over
+	lows.resize(LOW_SIDE * LOW_SIDE)
+	lows.fill(INF)
 	var min_h := INF
 	var lay := layout(cell)
 	var mask: PackedByteArray = lay.mask
@@ -1963,6 +1978,8 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 			colors.append(road_color if mask[z * res * mn + x * res] == ROAD and h > WATER_LEVEL + 0.1 else _ground_color(h, nrm.y))
 			heights.append(h)
 			min_h = minf(min_h, h)
+			var sq := z * res / COARSE_RES * LOW_SIDE + x * res / COARSE_RES
+			lows[sq] = minf(lows[sq], h)
 	var trees := tree_transforms(cell, mask)
 	var rocks := rock_transforms(cell, mask) if full else []
 	for k in rocks.size():
@@ -2000,7 +2017,7 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 	var flw := flower_transforms(cell, mask) if full else []
 	for k in flw.size():
 		flw[k].append_array(lay.flowers[k])  # village beds share the wild flowers' MultiMesh
-	return {"cell": cell, "density": dens, "detail": detail, "arrays": arrays, "heights": heights, "min_h": min_h, "trees": trees,
+	return {"cell": cell, "density": dens, "detail": detail, "arrays": arrays, "heights": heights, "min_h": min_h, "lows": lows, "trees": trees,
 		"rocks": rocks, "flowers": flw, "houses": lay.houses, "cabins": lay.cabins,
 		"bushes": bushes, "landmarks": lay.landmarks, "features": lay.features,
 		"lamps": lay.lamps if full else ([] as Array[Transform3D]), "props": lay.props if full else [],
@@ -2206,7 +2223,9 @@ func _attach_zone(d: Dictionary) -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # hundreds of tiny plants
 			zone.add_child(mmi)
 
+	zone.set_meta(&"lows", d.lows)
 	if d.min_h < WATER_LEVEL:
+		zone.set_meta(&"wet", true)
 		var water := MeshInstance3D.new()
 		water.mesh = water_near if d.detail == Detail.FULL else water_far
 		water.extra_cull_margin = 1.0  # the waves

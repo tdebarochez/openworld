@@ -6,13 +6,15 @@ Un monde ouvert en 3D, sans fin, où l'on incarne une poule. Il est fait avec Go
 
 ![La poule sur la place du marché de Brovade, en fin d'après-midi](docs/screenshot.jpg)
 
-Le monde se génère au fil des déplacements : prairies, forêts, rivières, lacs et montagnes, villages reliés par des routes, et repères visibles de loin. Il vit au rythme des heures, des saisons et de la météo. Tout ce qui le compose est généré par du code : le terrain, les modèles 3D et les sons. Le projet ne contient aucun asset fait à la main.
+Le monde se génère au fil des déplacements : prairies, forêts, rivières, lacs, océans et montagnes, villages reliés par des routes, et repères visibles de loin. Il vit au rythme des heures, des saisons et de la météo. Tout ce qui le compose est généré par du code : le terrain, les modèles 3D et les sons. Le projet ne contient aucun asset fait à la main.
 
 ## Ce qu'on y trouve
 
 - **Le monde** : il est découpé en zones de 128 m, construites autour du joueur. Sur ordinateur, elles sont construites en arrière-plan. Leur détail diminue avec la distance, et la portée de vue va jusqu'à 2 km.
-- **Les paysages** : prairies, forêts de trois essences, aux branches fractales (la même règle répétée du tronc aux rameaux, voir `tools/make_trees.py`), simples, normales ou denses selon l'option graphique « Branches des arbres », bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
-- **Les rivières** : elles serpentent dans les plaines d'un lac à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des collines, sans entailler les montagnes. Les routes les franchissent sur des ponts de pierre.
+- **Les paysages** : prairies, forêts de trois essences, aux branches fractales (la même règle répétée du tronc aux rameaux, voir `tools/make_trees.py`), simples, normales ou denses selon l'option graphique « Branches des arbres », bosquets en lisière, lacs et fleurs.
+- **Le relief** : sur l'ensemble du monde, environ 60 % de plaines et de collines habitables, 30 % d'océans, de lacs et de rivières, et 10 % de domaines enneigés toute l'année. Océans et massifs s'étendent sur un kilomètre ou plus. Les montagnes montent en pente douce, d'environ 18° en moyenne, jusqu'à une centaine de mètres. Depuis le point de départ, un océan et un massif sont à moins d'un kilomètre.
+- **Les rivières** : elles serpentent dans les plaines et les collines, d'un lac ou d'un océan à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des montagnes, sans les entailler. Les routes les franchissent sur des ponts de pierre.
+- **Les chemins** : ils relient les villages voisins en suivant le relief, contournent les forêts de clairière en clairière, les lacs et les autres villages. Deux chemins qui vont du même côté se rejoignent.
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
   - des chats sur les bancs ;
@@ -184,7 +186,7 @@ La CI ne la lance pas non plus.
 | Textures | 2,67 Mo | 28 Mo |
 | Sons | 6,99 Mo | 12 Mo |
 | Modèles | 3,66 Mo | 9 Mo |
-| Code et reste | 0,34 Mo | 1 Mo |
+| Code et reste | 0,35 Mo | 1 Mo |
 | **Total** | **13,66 Mo** | **50 Mo** |
 
 S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
@@ -247,8 +249,9 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `daynight.gd` | Heure du jour, soleil, lune, ciel, étoiles, étalonnage des couleurs |
 | `seasons.gd` | Saisons : couleurs, feuillage, neige, fleurs |
 | `weather.gd` | Météo, pluie, neige, orages |
+| `roads.gd` | Tracé des chemins entre les villages : le moins de montées et de forêt possible |
 | `erosion.gd` | Érosion hydraulique des montagnes : ravines et vallées |
-| `water.gd` | Eau des lacs et des rivières : vagues de Gerstner, écume sur les crêtes |
+| `water.gd` | Eau des océans, des lacs et des rivières : vagues de Gerstner, écume sur les crêtes |
 | `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |
 | `life.gd` | Vie des villages : fumée, fenêtres, linge, forges, troupeaux |
 | `ambience.gd` | Sons d'ambiance selon le lieu |

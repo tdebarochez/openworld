@@ -102,6 +102,14 @@ func _init() -> void:
 	self.roughness = 0.05
 
 
+## Highest a crest of the shaped waves can rise `dist` m from the camera (WAVES and VERTEX_CODE, in a storm).
+static func crest(dist: float) -> float:
+	var h := 0.0
+	for i in 4:
+		h += STORM * SHARES[i] * LENGTHS[i] / TAU
+	return h * (1.0 - smoothstep(70.0, 190.0, dist))
+
+
 ## Runs the waves for `delta` s; `strength`: 0 flat, 1 CALM … 2 STORM. Returns the shader's `wave`.
 func flow(delta: float, wind: Vector2, strength: float) -> PackedVector4Array:
 	var steep := CALM * strength if strength < 1.0 else lerpf(CALM, STORM, strength - 1.0)
