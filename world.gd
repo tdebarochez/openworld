@@ -243,7 +243,10 @@ const LINK_OFFSETS: Array[Vector2i] = [  # squares searched for neighbours (5x5 
 enum { FREE, CLEAR, ROAD }  # layout mask: CLEAR = no trees/rocks/flowers, ROAD = dirt surface too
 const MAX_JOBS := 4  # zones built in parallel on worker threads
 const MAP_PX := 32  # map pixels per zone side (4 m per pixel)
+signal tree_level_changed  # other crowns: birds.gd perches on them
+
 enum TreeKind { CONIFER, OAK, BIRCH }
+enum TreeLevel { SIMPLE, NORMAL, DENSE }  # how far the branches fork
 enum BushKind { HAZEL, HOLLY, BRAMBLE }
 # Seasons treat each BushKind like this TreeKind: hazel bare in winter, holly evergreen with snow,
 # bramble keeping the odd dead leaf.
@@ -276,6 +279,8 @@ var water_far := PlaneMesh.new()
 var mist := MeshInstance3D.new()  # full-screen morning mist (MIST_SHADER), shown by daynight.gd
 var mist_mat := ShaderMaterial.new()  # its uniforms: daynight.gd sets them every frame
 var species: Array[Mesh] = []  # indexed by kind * TREE_VARIANTS + variant
+var tree_levels: Array = [[], species, []]  # the same trees by TreeLevel, sharing species' materials (tools/make_trees.py LEVELS)
+var tree_level := TreeLevel.NORMAL  # gfx.gd's "Branches des arbres"; see tree_mesh
 var bush_meshes: Array[Mesh] = []  # indexed by kind * BUSH_VARIANTS + variant
 var trunk_shape := CylinderShape3D.new()
 var rock_meshes: Array[Mesh] = []
@@ -362,7 +367,13 @@ func _init() -> void:
 	# Models from tools/make_trees.py and tools/make_rocks.py (Blender), base at origin.
 	for file in ["conifer", "oak", "birch"]:  # TreeKind order
 		for v in TREE_VARIANTS:
-			species.append(_tintable_leaves(_load_mesh("res://assets/trees/%s_%d.glb" % [file, v])))
+			var m := _tintable_leaves(_load_mesh("res://assets/trees/%s_%d.glb" % [file, v]))
+			species.append(m)
+			for level: Array in [[TreeLevel.SIMPLE, "simple"], [TreeLevel.DENSE, "dense"]]:
+				var other := _load_mesh("res://assets/trees/%s_%d_%s.glb" % [file, v, level[1]])
+				for s in m.get_surface_count():
+					other.surface_set_material(s, m.surface_get_material(s))
+				tree_levels[level[0]].append(other)
 	for file in ["hazel", "holly", "bramble"]:  # BushKind order
 		for v in BUSH_VARIANTS:
 			bush_meshes.append(_tintable_leaves(_load_mesh("res://assets/bushes/%s_%d.glb" % [file, v])))
@@ -2063,7 +2074,7 @@ func _attach_zone(d: Dictionary) -> void:
 		var tints := PackedColorArray()
 		for t in trees:
 			tints.append(seasons.leaf_color(model / TREE_VARIANTS, zone.position + t.origin))
-		var mmi := _multimesh(species[model], trees, tints)
+		var mmi := _multimesh(tree_mesh(model, d.detail), trees, tints)
 		mmi.set_meta("trees", trees)  # seasons.gd rebuilds the leaf colours from these
 		zone.add_child(mmi)
 		for t in trees if body else []:  # trunk collision only; crowns are above head height
@@ -2270,6 +2281,30 @@ func _multimesh(mesh: Mesh, transforms: Array[Transform3D], colors := PackedColo
 func _tintable_leaves(mesh: ArrayMesh) -> ArrayMesh:
 	mesh.surface_set_material(1, mesh.surface_get_material(1).duplicate())
 	return mesh
+
+
+## The mesh of tree model `model` in a zone of this Detail: dense branches only close by, normal ones beyond.
+func tree_mesh(model: int, detail: Detail) -> Mesh:
+	return tree_levels[tree_level if detail == Detail.FULL else mini(tree_level, TreeLevel.NORMAL)][model]
+
+
+## Index in `species` of a tree mesh of any level, -1 for any other mesh.
+func tree_model(mesh: Mesh) -> int:
+	for meshes: Array in tree_levels:
+		if mesh in meshes:
+			return meshes.find(mesh)
+	return -1
+
+
+func set_tree_level(level: TreeLevel) -> void:
+	if level == tree_level:
+		return
+	tree_level = level
+	for cell: Vector2i in zones:
+		for mmi in zones[cell].get_children():
+			if mmi.has_meta("trees"):
+				mmi.multimesh.mesh = tree_mesh(tree_model(mmi.multimesh.mesh), built[cell][1])
+	tree_level_changed.emit()
 
 
 ## Slight per-tree leaf colour shift: brightness ±15 %, yellower or bluer. Deterministic from position.

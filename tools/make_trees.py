@@ -3,7 +3,8 @@
 Run:  /Applications/Blender.app/Contents/MacOS/Blender --background --python tools/make_trees.py
 Then: godot --headless --path . --import
 
-Writes assets/trees/<species>_<n>.glb. Each model is one mesh with two materials (bark, leaves),
+Writes assets/trees/<species>_<n><level>.glb, a LEVELS suffix per choice of the "Branches des arbres"
+graphics option (none for the normal one): same skeleton, one forking less or more. Each model is one mesh with two materials (bark, leaves),
 trunk base at the origin, Y up after export, soft occlusion and a base-to-top gradient baked as
 vertex colour (bake_shade, also used by the other make_*.py). Seeded, so re-running gives the same models.
 The branches are fractals: one rule (branch) applied to its own shoots, down to the twigs that bear the
@@ -173,8 +174,9 @@ def branch(bm, rng, p, start, direction, length, radius, depth=0, seed=1):
         angle = p["angle"][depth] * rng.uniform(0.85, 1.15) * (p["lead"] if i == n - 1 else 1)
         d = axis * math.cos(angle) + side * math.sin(angle) + Vector((0, 0, p["lift"]))
         size = p["ratio"][depth] * (1 - p["taper"] * t) * rng.uniform(0.88, 1.12)
+        own = random.Random(rng.getrandbits(32))  # so a shoot's own shoots, at another level, don't move its neighbours
         r = max((radius + (end - radius) * at / segs) * p["thin"], 0.014)
-        out += branch(bm, rng, p, path[k].lerp(path[k + 1], at - k), d, length * size, r, depth + 1, seed * 7 + i)
+        out += branch(bm, own, p, path[k].lerp(path[k + 1], at - k), d, length * size, r, depth + 1, seed * 7 + i)
     return out
 
 
@@ -260,6 +262,27 @@ SPECIES = {
 }
 
 
+# What each level changes: how many forkings more, the leaves' size (they fill the same crown), the needles' width.
+LEVELS = {"_simple": (-1, 1.65, 1.8), "": (0, 1.0, 1.0), "_dense": (1, 0.68, 0.7)}
+
+
+def at_level(p, level):
+    """Variant params `p` with one forking less, or one more that repeats the last."""
+    more, leaf, blade = LEVELS[level]
+    p = dict(p)
+    if more < 0:
+        p["shoots"] = p["shoots"][:more]
+    elif more:
+        for key in ("shoots", "bare", "ratio", "angle", "tube") + (("blade",) if "blade" in p else ()):
+            p[key] = (*p[key], p[key][-1])
+    if "leaf" in p:
+        p["leaf"] = tuple(r * leaf for r in p["leaf"])
+    else:
+        p["blade"] = tuple(w * blade for w in p["blade"])
+        p["sag"] *= min(blade, 1.0)  # narrower but no steeper: the snow lies on them all the same
+    return p
+
+
 def build(name, fn, params, seed, bark, leaves, out=OUT, reach=2.0):
     rng = random.Random(seed)
     bm = bmesh.new()
@@ -289,4 +312,5 @@ if __name__ == "__main__":  # tools/make_bushes.py imports the helpers above
     os.makedirs(OUT, exist_ok=True)
     for s, (species, (fn, bark, leaves, variants)) in enumerate(SPECIES.items()):
         for i, params in enumerate(variants):
-            build(f"{species}_{i}", fn, params, 10 * (s + 1) + i, bark, leaves)
+            for level in LEVELS:
+                build(f"{species}_{i}{level}", fn, at_level(params, level), 10 * (s + 1) + i, bark, leaves)

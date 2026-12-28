@@ -295,7 +295,11 @@ func set_season(s: Season) -> void:
 	var meshes: Array = world.species + world.bush_meshes  # same order as leaf_mats
 	for model in meshes.size():
 		if leaf_kind(meshes[model]) == world.TreeKind.CONIFER:
-			meshes[model].surface_set_material(1, snowy_mats[model] if winter else leaf_mats[model])
+			var mat: Material = snowy_mats[model] if winter else leaf_mats[model]
+			meshes[model].surface_set_material(1, mat)
+			if model < world.species.size():
+				for level: Array in world.tree_levels:
+					level[model].surface_set_material(1, mat)
 		else:  # deciduous: instance colour carries the whole colour (and alpha = leafless in winter)
 			leaf_mats[model].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if winter \
 				else BaseMaterial3D.TRANSPARENCY_DISABLED
@@ -356,7 +360,7 @@ func leaf_color(kind: int, p: Vector3) -> Color:
 
 ## TreeKind whose seasons a tree or bush model follows (world.BUSH_LEAVES for bushes).
 func leaf_kind(mesh: Mesh) -> int:
-	var m: int = world.species.find(mesh)
+	var m: int = world.tree_model(mesh)
 	return m / world.TREE_VARIANTS if m >= 0 else world.BUSH_LEAVES[world.bush_meshes.find(mesh) / world.BUSH_VARIANTS]
 
 

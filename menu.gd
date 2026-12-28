@@ -20,12 +20,13 @@ const CREAM := Color(0.949, 0.914, 0.855)  # the loading veil's
 static var path := "user://settings.cfg"  # tests point it elsewhere
 
 var world  # world.gd
-var cfg := ConfigFile.new()  # saved settings: [keys] action = events (only the rebound ones), [ui] hud, [graphics] option = bool (only the changed ones)
+var cfg := ConfigFile.new()  # saved settings: [keys] action = events (only the rebound ones), [ui] hud, [graphics] option = bool and branches = int (only the changed ones)
 var screen := Control.new()  # everything but the licences, shown while open
 var main := VBoxContainer.new()  # Reprendre, touches, licences, options graphiques
 var keys := VBoxContainer.new()  # the key list
 var graphics := VBoxContainer.new()  # the info overlay and gfx.gd's options
 var gfx_switches := {}  # option key -> CheckButton
+var branches := OptionButton.new()  # gfx.gd's BRANCHES
 var credits := preload("res://credits.gd").new()  # over the menu
 var hud_switch := CheckButton.new()
 var key_buttons := {}  # action -> Button showing its keys
@@ -87,6 +88,18 @@ func _ready() -> void:
 		b.toggled.connect(_set_graphics.bind(o[0]))
 		switches.add_child(b)
 		gfx_switches[o[0]] = b
+	var trees := HBoxContainer.new()
+	var trees_label := Label.new()
+	trees_label.add_theme_stylebox_override("normal", hud_switch.get_theme_stylebox("normal"))  # its margins
+	trees_label.text = "Branches des arbres"
+	trees_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trees.add_child(trees_label)
+	for choice in world.gfx.BRANCHES:
+		branches.add_item(choice)
+	branches.item_selected.connect(_set_branches)
+	trees.add_child(branches)
+	switches.add_child(trees)
+	switches.move_child(trees, 1)  # under the overlay's
 	var gfx_row := HBoxContainer.new()
 	graphics.add_child(gfx_row)
 	_button(gfx_row, "Rétablir par défaut", reset_graphics)
@@ -157,12 +170,20 @@ func _load_graphics() -> void:
 	world.hud.visible = cfg.get_value("ui", "hud", false) == true
 	for o in world.gfx.OPTIONS:
 		world.gfx.on[o[0]] = cfg.get_value("graphics", o[0], world.gfx.default(o)) == true
+	var level = cfg.get_value("graphics", "branches", world.gfx.BRANCHES_DEFAULT)
+	world.gfx.branches = clampi(level, 0, world.gfx.BRANCHES.size() - 1) if level is int else world.gfx.BRANCHES_DEFAULT
 	world.gfx.apply()
 
 
 func _set_graphics(value: bool, key: String) -> void:
 	world.gfx.set_option(key, value)
 	cfg.set_value("graphics", key, value)
+	cfg.save(path)
+
+
+func _set_branches(value: int) -> void:
+	world.gfx.set_branches(value)
+	cfg.set_value("graphics", "branches", value)
 	cfg.save(path)
 
 
@@ -248,6 +269,7 @@ func _refresh() -> void:
 		key_buttons[a].text = s if s else "—"
 	for k in gfx_switches:
 		gfx_switches[k].set_pressed_no_signal(world.gfx.on[k])
+	branches.select(world.gfx.branches)
 	hud_switch.set_pressed_no_signal(world.hud.visible)
 
 

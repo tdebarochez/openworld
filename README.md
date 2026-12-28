@@ -11,7 +11,7 @@ Le monde se génère au fil des déplacements : prairies, forêts, rivières, la
 ## Ce qu'on y trouve
 
 - **Le monde** : il est découpé en zones de 128 m, construites autour du joueur. Sur ordinateur, elles sont construites en arrière-plan. Leur détail diminue avec la distance, et la portée de vue va jusqu'à 2 km.
-- **Les paysages** : prairies, forêts de trois essences, aux branches fractales (la même règle répétée du tronc aux rameaux, voir `tools/make_trees.py`), bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
+- **Les paysages** : prairies, forêts de trois essences, aux branches fractales (la même règle répétée du tronc aux rameaux, voir `tools/make_trees.py`), simples, normales ou denses selon l'option graphique « Branches des arbres », bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
 - **Les rivières** : elles serpentent dans les plaines d'un lac à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des collines, sans entailler les montagnes. Les routes les franchissent sur des ponts de pierre.
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
@@ -126,6 +126,7 @@ Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560
 | Rayons de lumière | + 0,8 et 1,3 ms | + 1,5 ms |
 | Bruit procédural | + 0,8 et 1,1 ms | + 1,5 ms |
 | Relief des surfaces | + 0,9 et 0,9 ms | + 1,5 ms |
+| Branches des arbres « Denses » | pas encore mesuré | + 3 ms (provisoire) |
 | Chaque autre option | moins de 0,8 ms | + 1 ms |
 
 Le coût d'une option est le temps qu'elle ajoute quand on l'active seule, au village ou au bord d'un lac : le plus élevé des deux compte. Les rayons de lumière sont mesurés à 19 h, soleil bas, et le flou de mouvement en tournant la tête. Mesures faites sur batterie, en mode économie d'énergie ; d'un passage à l'autre, l'image entière varie d'environ 2 ms et une option d'environ 1 ms : refaire la mesure avant de conclure à un petit dépassement.
@@ -163,6 +164,7 @@ Cible : 40 images par seconde, soit **25 ms par image**, dans Chrome sur un M1 P
 | Occlusion ambiante | + 0,3 ms | + 0,8 ms | + 1,5 ms |
 | Textures photo | + 0,7 ms | + 0,5 ms | + 1,5 ms |
 | Ombres douces | + 0,1 ms | + 0,7 ms | + 1,5 ms |
+| Branches des arbres « Denses » | pas encore mesuré | pas encore mesuré | + 3 ms (provisoire) |
 | Chaque autre option | moins de 0,3 ms | moins de 0,3 ms | + 0,5 ms |
 
 Le coût d'une option est le temps qu'elle ajoute quand on l'active seule ; le plus élevé des deux lieux compte. Mesures faites sur batterie, en mode économie d'énergie (moyenne de deux passages). Les rayons de lumière et le flou de mouvement n'existent pas sur le web.
@@ -181,9 +183,9 @@ La CI ne la lance pas non plus.
 |---|---|---|
 | Textures | 2,67 Mo | 28 Mo |
 | Sons | 6,99 Mo | 12 Mo |
-| Modèles | 2,44 Mo | 9 Mo |
-| Code et reste | 0,33 Mo | 1 Mo |
-| **Total** | **12,42 Mo** | **50 Mo** |
+| Modèles | 3,66 Mo | 9 Mo |
+| Code et reste | 0,34 Mo | 1 Mo |
+| **Total** | **13,66 Mo** | **50 Mo** |
 
 S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
 

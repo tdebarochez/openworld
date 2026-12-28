@@ -24,6 +24,9 @@ const OPTIONS := [
 	["motion", "Flou de mouvement", false, false, true],
 	["grade", "Étalonnage des couleurs", true, true, false],
 ]
+# "Branches des arbres", the one option with more than two states: world.TreeLevel order.
+const BRANCHES := ["Simples", "Normales", "Denses"]
+const BRANCHES_DEFAULT := 1
 # By the end of a model's material name: [texture repeats per metre, normal strength, roughness].
 # Bark and wood are stretched along Y into grain.
 const SURFACES := {
@@ -70,6 +73,7 @@ static var compat := RenderingServer.get_current_rendering_method() == "gl_compa
 
 var world  # world.gd
 var on := {}  # option key -> bool
+var branches := BRANCHES_DEFAULT  # index in BRANCHES
 var surfaces := []  # [StandardMaterial3D, its SURFACES entry or null, its own roughness and colour, its Photo.PARTS entry or null]
 var photo_mats := []  # [ShaderMaterial made with Photo.CODE, its Photo.PARTS entry]
 var translucent: Array[StandardMaterial3D] = []
@@ -196,7 +200,13 @@ func set_option(key: String, value: bool) -> void:
 	apply()
 
 
+func set_branches(value: int) -> void:
+	branches = value
+	apply()
+
+
 func apply() -> void:
+	world.set_tree_level(branches)
 	for o in OPTIONS:
 		on[o[0]] = on[o[0]] and available(o)
 	for s in surfaces:
