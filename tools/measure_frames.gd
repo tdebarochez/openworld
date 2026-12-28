@@ -10,11 +10,11 @@ signal finished(ok: bool)
 
 const TOTAL := 16.7  # ms, every option off: 60 frames per second
 const BUDGET := {  # ms added by each option of gfx.gd
-	"clouds": 12.0, "planar": 9.0, "motion": 5.5, "shadows": 4.5, "sss": 4.0, "ssao": 3.0, "volumetric": 1.5,
+	"clouds": 12.0, "planar": 9.0, "motion": 5.5, "shadows": 4.5, "sss": 4.0, "ssao": 3.0, "volumetric": 1.5, "branches": 1.5,
 	"noise": 1.5, "normal": 1.5}
 const OTHER_OPTION := 1.0  # ms, for each option not listed above
 const WEB_TOTAL := 25.0  # 40 frames per second
-const WEB_BUDGET := {"planar": 10.0, "clouds": 8.0, "ssao": 1.5, "photo": 1.5, "shadows": 1.5}
+const WEB_BUDGET := {"planar": 10.0, "clouds": 8.0, "ssao": 1.5, "photo": 1.5, "shadows": 1.5, "branches": 3.0}
 const WEB_OTHER_OPTION := 0.5
 const ELEMENTS := {  # ms
 	"terrain": 3.5, "arbres": 2.5, "fleurs": 1.5, "buissons": 1.5, "maisons": 0.8, "rochers": 0.5, "eau": 0.8,
@@ -138,6 +138,14 @@ func _measure() -> Dictionary:
 		if turning and turn < 0.0:  # back to the first heading
 			await get_tree().process_frame
 		turning = false
+	var added := []  # dense branches, against the normal ones
+	for i in ROUNDS:
+		_set_all(func(_o): return false)
+		var without: float = await _frame_ms()
+		w.gfx.set_branches(w.TreeLevel.DENSE)
+		added.append(await _frame_ms() - without)
+		w.gfx.set_branches(w.gfx.BRANCHES_DEFAULT)
+	res.branches = _median(added)
 	res.off = _median(off)
 	var defaults := []
 	var all := []
@@ -153,7 +161,7 @@ func _measure() -> Dictionary:
 
 ## The visible things of the world, by kind.
 func _elements() -> Dictionary:
-	var kinds := {"arbres": w.species, "buissons": w.bush_meshes, "rochers": w.rock_meshes,
+	var kinds := {"arbres": w.tree_levels[0] + w.tree_levels[1] + w.tree_levels[2], "buissons": w.bush_meshes, "rochers": w.rock_meshes,
 		"maisons": w.house_meshes, "fleurs": w.flowers.map(func(f): return f.mesh)}
 	var found := {"terrain": [], "eau": [], "arbres": [], "buissons": [], "fleurs": [], "maisons": [],
 		"rochers": [], "poule": [w.player.avatar], "autres objets": []}
@@ -237,5 +245,6 @@ func _run() -> void:
 	for o in w.gfx.OPTIONS:
 		if w.gfx.available(o):
 			_line(o[0], maxf(a[o[0]], b[o[0]]), budget.get(o[0], WEB_OTHER_OPTION if web else OTHER_OPTION))
+	_line("branches", maxf(a.branches, b.branches), budget.branches)
 	print("DONE: %s" % ("OVER BUDGET" if failed else "OK"))
 	finished.emit(not failed)

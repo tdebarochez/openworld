@@ -111,12 +111,8 @@ func _ready() -> void:
 
 func setup() -> void:
 	_rng.seed = 4242
-	for m: ArrayMesh in world.species:
-		var top := Vector3(0, -INF, 0)
-		for v in m.surface_get_arrays(1)[Mesh.ARRAY_VERTEX]:  # leaves surface
-			if v.y > top.y:
-				top = v
-		_model_tops.append(top - Vector3(0, 0.05, 0))
+	_find_tops()
+	world.tree_level_changed.connect(trees_changed)
 	var mat := ShaderMaterial.new()
 	mat.shader = Shader.new()
 	mat.shader.code = SHADER
@@ -161,6 +157,24 @@ func simulate(delta: float, pp: Vector3) -> void:
 
 
 ## Crown tops within `r` (<= ZONE_SIZE) of `p`, horizontally.
+func _find_tops() -> void:
+	_model_tops.clear()
+	for model in world.species.size():
+		var top := Vector3(0, -INF, 0)
+		for v in world.tree_levels[world.tree_level][model].surface_get_arrays(1)[Mesh.ARRAY_VERTEX]:  # leaves surface
+			if v.y > top.y:
+				top = v
+		_model_tops.append(top - Vector3(0, 0.05, 0))
+
+
+## Other crowns (world.set_tree_level): the birds in the trees are dealt out anew (_manage).
+func trees_changed() -> void:
+	_find_tops()
+	_tops.clear()
+	tree_birds.clear()
+	nests.clear()
+
+
 func trees_near(p: Vector3, r: float) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	var c: Vector2i = world.cell_of(p)

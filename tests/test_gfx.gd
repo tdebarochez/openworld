@@ -1,8 +1,9 @@
 extends SceneTree
 # Run: godot --headless --path . -s tests/test_gfx.gd
 # Every graphics option has a switch in the pause menu that turns its effect on and off, is saved and
-# loaded again, and "Rétablir par défaut" restores them all. The mirror camera is the player's reflected
-# in the water, and only runs with water in view: not for a lake under the ground or behind a hill.
+# loaded again, and so is the choice of the trees' branches; "Rétablir par défaut" restores them all. The
+# mirror camera is the player's reflected in the water, and only runs with water in view: not for a lake
+# under the ground or behind a hill.
 
 const Menu := preload("res://menu.gd")
 
@@ -60,6 +61,46 @@ func _run() -> void:
 			await process_frame
 			assert(seen[o[0]].call() == v, "%s %s: no effect" % [o[0], v])
 
+	# Branches: another mesh on every tree, dense ones only in the zones by the player; the birds perch on the new crowns.
+	var levels := func() -> Array:  # [levels of the trees by the player, of those beyond]
+		var found := [{}, {}]
+		var count := 0
+		for cell: Vector2i in w.zones:
+			for mmi in w.zones[cell].get_children():
+				if mmi.has_meta("trees"):
+					var trees: Array = mmi.get_meta("trees")
+					assert(w.tree_model(mmi.multimesh.mesh) >= 0 and mmi.multimesh.instance_count == trees.size())
+					count += trees.size()
+					for tree: Transform3D in trees:
+						var d: Vector3 = mmi.global_position + tree.origin - w.player.global_position
+						for l in 3:
+							if mmi.multimesh.mesh in w.tree_levels[l]:
+								found[0 if Vector2(d.x, d.z).length() <= w.DENSE_DIST else 1][l] = true
+		return found.map(func(f): return f.keys()) + [count]
+	assert(m.branches.selected == 1 and levels.call()[1] == [1])
+	w.player.set_physics_process(false)
+	var stood: Vector3 = w.player.global_position
+	for cell: Vector2i in w.zones:  # beside a tree
+		for list: Array in w.zone_trees[cell]:
+			if not list.is_empty() and w.built[cell][1] == w.Detail.FULL:
+				w.player.global_position = w.zones[cell].position + list[0].origin
+	var planted: int = levels.call()[2]
+	for case in [[2, [2], [1]], [0, [0], [0]], [2, [2], [1]], [1, [1], [1]]]:
+		m.branches.item_selected.emit(case[0])
+		assert(levels.call() == [case[1], case[2], planted], "branches %d: %s" % [case[0], levels.call()])
+	assert(w.dense_cells.is_empty())
+	m.branches.item_selected.emit(2)
+	w.player.global_position = stood  # they follow the player
+	w._update_dense()
+	assert(levels.call()[0] in [[2], []] and levels.call()[1] == [1] and levels.call()[2] == planted, "dense branches stay behind")
+	m.branches.item_selected.emit(1)
+	w.player.set_physics_process(true)
+	var winter_mat: Material = w.seasons.snowy_mats[0]
+	w.seasons.set_season(w.seasons.Season.WINTER)
+	assert(w.tree_levels.all(func(l): return l[0].surface_get_material(1) == winter_mat), "a level without snow")
+	w.seasons.set_season(w.seasons.Season.SUMMER)
+	assert(w.tree_levels.all(func(l): return l[0].surface_get_material(1) == leaves))
+
 	# Photos: on every model's materials but the ones left plain on purpose; colours back as they were after.
 	var plain := ["glass", "water", "ember", "hole", "eyes", "nose"]
 	for m2: Mesh in w.species + w.bush_meshes + w.rock_meshes + w.house_meshes + w.cabin_meshes + w.landmark_meshes \
@@ -101,9 +142,12 @@ func _run() -> void:
 	# Saved, and loaded again as on the next start; then back to the defaults.
 	m.gfx_switches.planar.button_pressed = true
 	m.gfx_switches.grade.button_pressed = false
+	m.branches.item_selected.emit(2)
+	g.set_branches(1)
 	g.on.planar = false
 	g.on.grade = true
 	m.load_settings()
+	assert(g.branches == 2 and m.branches.selected == 2 and w.tree_level == 2, "branches not reloaded")
 	assert(g.on.planar and not g.on.grade and m.gfx_switches.planar.button_pressed, "options not reloaded")
 	m.open()
 	m._show(m.graphics)
@@ -111,6 +155,7 @@ func _run() -> void:
 	m.reset_graphics()
 	for o in g.OPTIONS:
 		assert(g.on[o[0]] == g.default(o) and m.gfx_switches[o[0]].button_pressed == g.default(o))
+	assert(g.branches == 1 and m.branches.selected == 1)
 	assert(not m.cfg.has_section("graphics"))
 	m.close()
 
