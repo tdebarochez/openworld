@@ -161,7 +161,7 @@ func _find_tops() -> void:
 	_model_tops.clear()
 	for model in world.species.size():
 		var top := Vector3(0, -INF, 0)
-		for v in world.tree_mesh(model, world.Detail.FULL).surface_get_arrays(1)[Mesh.ARRAY_VERTEX]:  # leaves surface
+		for v in world.tree_levels[world.tree_level][model].surface_get_arrays(1)[Mesh.ARRAY_VERTEX]:  # leaves surface
 			if v.y > top.y:
 				top = v
 		_model_tops.append(top - Vector3(0, 0.05, 0))

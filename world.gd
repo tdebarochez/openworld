@@ -115,6 +115,8 @@ void fragment() {
 # threshold, so walking along it doesn't thrash.
 enum Detail { FULL, LIGHT, COARSE }
 const NEAR_DIST := 250.0
+const DENSE_DIST := 60.0  # m within which trees may have dense branches (TreeLevel)
+const DENSE_STEP := 8.0  # m the player walks before they are dealt out again
 const COARSE_DIST := 1000.0
 const COARSE_RES := 4  # m between coarse terrain vertices (= map pixel size)
 const SKIRT := 4.0  # m the coarse zone's edges hang down
@@ -299,7 +301,9 @@ var mist := MeshInstance3D.new()  # full-screen morning mist (MIST_SHADER), show
 var mist_mat := ShaderMaterial.new()  # its uniforms: daynight.gd sets them every frame
 var species: Array[Mesh] = []  # indexed by kind * TREE_VARIANTS + variant
 var tree_levels: Array = [[], species, []]  # the same trees by TreeLevel, sharing species' materials (tools/make_trees.py LEVELS)
-var tree_level := TreeLevel.NORMAL  # gfx.gd's "Branches des arbres"; see tree_mesh
+var tree_level := TreeLevel.NORMAL  # gfx.gd's "Branches des arbres"; see _plant_trees
+var dense_cells := {}  # Vector2i -> true: zones with some trees shown with dense branches
+var _dense_at := Vector3.INF  # where the player was when _update_dense last dealt them out
 var bush_meshes: Array[Mesh] = []  # indexed by kind * BUSH_VARIANTS + variant
 var trunk_shape := CylinderShape3D.new()
 var rock_meshes: Array[Mesh] = []
@@ -1870,6 +1874,7 @@ func _process(_delta: float) -> void:
 	var tris := get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)
 	fps.text = "%d FPS · %.1f ms · %.2f M polygones" % [f, 1000.0 / maxf(f, 1.0), tris / 1e6]
 	_update_place()
+	_update_dense()
 	if is_instance_valid(veil) and veil.modulate.a == 1.0 and (Time.get_ticks_msec() > VEIL_MAX_WAIT * 1000.0 \
 			or jobs.is_empty() and missing_cells_near(player.global_position).is_empty()):
 		veil.modulate.a = 0.999  # started: not again next frame
@@ -2088,12 +2093,6 @@ func _attach_zone(d: Dictionary) -> void:
 		var trees: Array[Transform3D] = all_trees[model]
 		if trees.is_empty():
 			continue
-		var tints := PackedColorArray()
-		for t in trees:
-			tints.append(seasons.leaf_color(model / TREE_VARIANTS, zone.position + t.origin))
-		var mmi := _multimesh(tree_mesh(model, d.detail), trees, tints)
-		mmi.set_meta("trees", trees)  # seasons.gd rebuilds the leaf colours from these
-		zone.add_child(mmi)
 		for t in trees if body else []:  # trunk collision only; crowns are above head height
 			var tcs := CollisionShape3D.new()
 			tcs.shape = trunk_shape
@@ -2239,6 +2238,7 @@ func _attach_zone(d: Dictionary) -> void:
 	built[cell] = [d.density, d.detail]
 	zone_trees[cell] = d.trees
 	zones[cell] = zone
+	_plant_trees(cell)
 	add_child(zone)
 
 
@@ -2302,11 +2302,6 @@ func _tintable_leaves(mesh: ArrayMesh) -> ArrayMesh:
 	return mesh
 
 
-## The mesh of tree model `model` in a zone of this Detail: dense branches only close by, normal ones beyond.
-func tree_mesh(model: int, detail: Detail) -> Mesh:
-	return tree_levels[tree_level if detail == Detail.FULL else mini(tree_level, TreeLevel.NORMAL)][model]
-
-
 ## Index in `species` of a tree mesh of any level, -1 for any other mesh.
 func tree_model(mesh: Mesh) -> int:
 	for meshes: Array in tree_levels:
@@ -2319,11 +2314,60 @@ func set_tree_level(level: TreeLevel) -> void:
 	if level == tree_level:
 		return
 	tree_level = level
-	for cell: Vector2i in zones:
-		for mmi in zones[cell].get_children():
+	for cell: Vector2i in dense_cells.keys():
+		_plant_trees(cell)
+	for zone: Node3D in zones.values():
+		for mmi in zone.get_children():
 			if mmi.has_meta("trees"):
-				mmi.multimesh.mesh = tree_mesh(tree_model(mmi.multimesh.mesh), built[cell][1])
+				mmi.multimesh.mesh = tree_levels[mini(level, TreeLevel.NORMAL)][tree_model(mmi.multimesh.mesh)]
+	_dense_at = Vector3.INF
+	_update_dense()
 	tree_level_changed.emit()
+
+
+## (Re)makes the trees of a zone: one MultiMesh per model, and with TreeLevel.DENSE another for those within
+## DENSE_DIST of the player, the only ones with dense branches.
+func _plant_trees(cell: Vector2i) -> void:
+	var zone: Node3D = zones[cell]
+	for mmi in zone.get_children():
+		if mmi.has_meta("trees"):
+			mmi.free()
+	dense_cells.erase(cell)
+	var at := player.global_position - zone.position if player else Vector3.INF
+	for model in zone_trees[cell].size():
+		var all: Array[Transform3D] = zone_trees[cell][model]
+		var by_level := {mini(tree_level, TreeLevel.NORMAL): all}
+		if tree_level == TreeLevel.DENSE:
+			var close := func(t: Transform3D) -> bool: return Vector2(t.origin.x - at.x, t.origin.z - at.z).length() <= DENSE_DIST
+			by_level = {TreeLevel.DENSE: all.filter(close), TreeLevel.NORMAL: all.filter(func(t): return not close.call(t))}
+		for level: int in by_level:
+			var trees: Array[Transform3D] = by_level[level]
+			if trees.is_empty():
+				continue
+			if level == TreeLevel.DENSE:
+				dense_cells[cell] = true
+			var tints := PackedColorArray()
+			for t in trees:
+				tints.append(seasons.leaf_color(model / TREE_VARIANTS, zone.position + t.origin))
+			var mmi := _multimesh(tree_levels[level][model], trees, tints)
+			mmi.set_meta("trees", trees)  # seasons.gd rebuilds the leaf colours from these
+			zone.add_child(mmi)
+
+
+## Dense branches follow the player, every DENSE_STEP m.
+func _update_dense() -> void:
+	var p := player.global_position
+	if tree_level != TreeLevel.DENSE or Vector2(p.x - _dense_at.x, p.z - _dense_at.z).length() < DENSE_STEP:
+		return
+	_dense_at = p
+	var cells := dense_cells.duplicate()
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			var cell := cell_of(p) + Vector2i(x, z)
+			if zones.has(cell) and dist_to_cell(p, cell) <= DENSE_DIST:
+				cells[cell] = true
+	for cell: Vector2i in cells:
+		_plant_trees(cell)
 
 
 ## Slight per-tree leaf colour shift: brightness ±15 %, yellower or bluer. Deterministic from position.

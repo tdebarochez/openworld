@@ -61,22 +61,40 @@ func _run() -> void:
 			await process_frame
 			assert(seen[o[0]].call() == v, "%s %s: no effect" % [o[0], v])
 
-	# Branches: another mesh on every tree, dense ones only in the full zones; the birds perch on the new crowns.
-	var levels := func() -> Array:  # [levels seen in full zones, beyond]
+	# Branches: another mesh on every tree, dense ones only in the zones by the player; the birds perch on the new crowns.
+	var levels := func() -> Array:  # [levels of the trees by the player, of those beyond]
 		var found := [{}, {}]
+		var count := 0
 		for cell: Vector2i in w.zones:
 			for mmi in w.zones[cell].get_children():
 				if mmi.has_meta("trees"):
-					for l in 3:
-						if mmi.multimesh.mesh in w.tree_levels[l]:
-							found[0 if w.built[cell][1] == w.Detail.FULL else 1][l] = true
-					assert(w.tree_model(mmi.multimesh.mesh) >= 0 and mmi.multimesh.instance_count == mmi.get_meta("trees").size())
-		return found.map(func(f): return f.keys())
-	assert(m.branches.selected == 1 and levels.call()[0] == [1])
-	for case in [[2, [2], [1]], [0, [0], [0]], [1, [1], [1]]]:
+					var trees: Array = mmi.get_meta("trees")
+					assert(w.tree_model(mmi.multimesh.mesh) >= 0 and mmi.multimesh.instance_count == trees.size())
+					count += trees.size()
+					for tree: Transform3D in trees:
+						var d: Vector3 = mmi.global_position + tree.origin - w.player.global_position
+						for l in 3:
+							if mmi.multimesh.mesh in w.tree_levels[l]:
+								found[0 if Vector2(d.x, d.z).length() <= w.DENSE_DIST else 1][l] = true
+		return found.map(func(f): return f.keys()) + [count]
+	assert(m.branches.selected == 1 and levels.call()[1] == [1])
+	w.player.set_physics_process(false)
+	var stood: Vector3 = w.player.global_position
+	for cell: Vector2i in w.zones:  # beside a tree
+		for list: Array in w.zone_trees[cell]:
+			if not list.is_empty() and w.built[cell][1] == w.Detail.FULL:
+				w.player.global_position = w.zones[cell].position + list[0].origin
+	var planted: int = levels.call()[2]
+	for case in [[2, [2], [1]], [0, [0], [0]], [2, [2], [1]], [1, [1], [1]]]:
 		m.branches.item_selected.emit(case[0])
-		var seen_levels: Array = levels.call()
-		assert(seen_levels[0] == case[1] and seen_levels[1] in [case[2], []], "branches %d: %s" % [case[0], seen_levels])
+		assert(levels.call() == [case[1], case[2], planted], "branches %d: %s" % [case[0], levels.call()])
+	assert(w.dense_cells.is_empty())
+	m.branches.item_selected.emit(2)
+	w.player.global_position = stood  # they follow the player
+	w._update_dense()
+	assert(levels.call()[0] in [[2], []] and levels.call()[1] == [1] and levels.call()[2] == planted, "dense branches stay behind")
+	m.branches.item_selected.emit(1)
+	w.player.set_physics_process(true)
 	var winter_mat: Material = w.seasons.snowy_mats[0]
 	w.seasons.set_season(w.seasons.Season.WINTER)
 	assert(w.tree_levels.all(func(l): return l[0].surface_get_material(1) == winter_mat), "a level without snow")
