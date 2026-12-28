@@ -38,6 +38,12 @@ func _check():
 			deepest = minf(deepest, d)
 			summit = maxf(summit, w.height(x, z))
 			n += int(d < -1.0)
+	for x in range(-2000, 2000, 10):  # shores and roads are looked for with bare(): the erosion floods nothing
+		for z in range(-2000, 2000, 10):
+			var b: float = w.bare(x, z)
+			if b < 6.0 and w._uplift(x, z, 1.0) > 0.0:
+				var h: float = w.height(x, z)
+				assert(h == b if b < w.WATER_LEVEL + 2.0 else h >= w.WATER_LEVEL + 2.0, "eroded down to the water at %d,%d" % [x, z])
 	print("deepest cut %.1f m, summit %.1f m (was %.1f), %d of %d points cut by over 1 m" % [deepest, summit, top.y, n, 86 * 86])
 	assert(deepest < -3.0 and n > 300, "no ravines")
 	assert(summit > top.y - 2.0, "summit worn down")

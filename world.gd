@@ -18,6 +18,8 @@ const MOUNTAIN_FROM := 0.19  # …and between which the mountains rise…
 const MOUNTAIN_TO := 0.57
 const MOUNTAIN := 62.0  # …by this many m: wide enough for slopes around 15 %
 const PEAKS := 0.2  # share of that rise the massifs' own crests and hollows add or take
+const EROSION_FROM := 2.0  # m above the water where the erosion starts to count…
+const EROSION_SHARE := 0.7  # …and the share of the height over that it may take at most
 const HILLS := 18.0  # m the hills go up and down by, in their large shape only…
 const HILLS_UP := 7.0  # …from ground this much higher than the plains: most of them stay above the water
 const HILLS_FINE := 6.0  # …and in their details, as on the plains
@@ -572,8 +574,10 @@ func height(x: float, z: float) -> float:
 	var v := rivers.get_noise_2d(x, z)
 	if v < RIVER_FAR and v > -RIVER_FAR:
 		h = _river(x, z, h, _foot(e), v)
-	# Eroded mountains; it only moves what was raised, so everything below them stays as it was.
-	return h + clampf(erosion.at(x, z), -up, up) if up > 0.0 else h
+	# Eroded mountains; it only moves what was raised, so everything below them stays as it was, and never
+	# the ground close to the water: shores are where bare() has them, and roads found with it stay dry.
+	var most := minf(up, (h - WATER_LEVEL - EROSION_FROM) * EROSION_SHARE)
+	return h + clampf(erosion.at(x, z), -most, most) if most > 0.0 else h
 
 
 ## height() without the erosion: the same outside the mountains (shores included). For the searches that
