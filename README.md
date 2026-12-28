@@ -11,7 +11,7 @@ Le monde se génère au fil des déplacements : prairies, forêts, rivières, la
 ## Ce qu'on y trouve
 
 - **Le monde** : il est découpé en zones de 128 m, construites autour du joueur. Sur ordinateur, elles sont construites en arrière-plan. Leur détail diminue avec la distance, et la portée de vue va jusqu'à 2 km.
-- **Les paysages** : prairies, forêts de trois essences, bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
+- **Les paysages** : prairies, forêts de trois essences, aux branches fractales (la même règle répétée du tronc aux rameaux, voir `tools/make_trees.py`), bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
 - **Les rivières** : elles serpentent dans les plaines d'un lac à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des collines, sans entailler les montagnes. Les routes les franchissent sur des ponts de pierre.
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
@@ -181,9 +181,9 @@ La CI ne la lance pas non plus.
 |---|---|---|
 | Textures | 2,67 Mo | 28 Mo |
 | Sons | 6,99 Mo | 12 Mo |
-| Modèles | 2,20 Mo | 9 Mo |
+| Modèles | 2,44 Mo | 9 Mo |
 | Code et reste | 0,33 Mo | 1 Mo |
-| **Total** | **12,18 Mo** | **50 Mo** |
+| **Total** | **12,42 Mo** | **50 Mo** |
 
 S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
 

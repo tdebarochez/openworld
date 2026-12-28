@@ -6,7 +6,8 @@ Then: godot --headless --path . --import
 Writes assets/trees/<species>_<n>.glb. Each model is one mesh with two materials (bark, leaves),
 trunk base at the origin, Y up after export, soft occlusion and a base-to-top gradient baked as
 vertex colour (bake_shade, also used by the other make_*.py). Seeded, so re-running gives the same models.
-Variants differ by shape parameters (branching, crown, tiers, lean), not just by seed.
+The branches are fractals: one rule (branch) applied to its own shoots, down to the twigs that bear the
+leaves. Variants differ by the numbers of that rule (shoots, angle, size ratio, droop), not just by seed.
 """
 import json
 import math
@@ -15,7 +16,7 @@ import random
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector, noise
+from mathutils import Euler, Matrix, Quaternion, Vector, noise
 from mathutils.bvhtree import BVHTree
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "trees")
@@ -137,106 +138,124 @@ def lerp_radii(r0, r1, n):
     return [r0 + (r1 - r0) * i / (n - 1) for i in range(n)]
 
 
-def oak(bm, rng, p):
-    """Thick crooked trunk, a few heavy branches, wide clumpy crown."""
-    trunk = wander_path(Vector((0, 0, 0)), p["lean"], p["height"], 4, 0.12, rng)
-    tube(bm, trunk, lerp_radii(p["r"], p["r"] * 0.65, 5), 6, seed=1)
-    n = p["branches"]
+def branch(bm, rng, p, start, direction, length, radius, depth=0, seed=1):
+    """One branch, then the same rule again on each of its shoots: a fractal. Every shoot is a copy of
+    the whole at `ratio` its size, turned away from its parent by `angle`, until p["shoots"] (how many
+    per branch, at each depth) runs out. `thin` sets their radius; on an oak, the shoots of a fork have
+    together about the section of the limb that bears them (Leonardo's rule). Returns [(depth, path)] of
+    all of them.
+
+    bare: share of the branch without shoots. taper: how much shorter the last shoots are than the first.
+    crowd: < 1 packs the shoots towards the tip. lead: how much of `angle` the last shoot takes (near 0: it
+    carries the branch on). lift: pull towards the sky (< 0: drooping). flat: shoots left and right in one
+    plane, as on a fir bough."""
+    last = depth == len(p["shoots"])
+    sides, segs = p["tube"][depth]
+    path = wander_path(start, direction, length, segs, p["wobble"], rng)
+    end = radius * (0.35 if last or p["taper"] else 0.7)  # a leader thins out, a forking limb stays stout
+    if sides:  # 0: a twig hidden in its needles
+        tube(bm, path, lerp_radii(radius, end, segs + 1), sides, bumpy=0.15 if depth == 0 else 0.0, seed=seed)
+    out = [(depth, path)]
+    if last:
+        return out
+    n = p["shoots"][depth]
+    turn = rng.uniform(0, math.tau)
     for i in range(n):
-        ang = p["spin"] + math.tau * i / n + rng.uniform(-0.3, 0.3)
-        out = Vector((math.cos(ang), math.sin(ang), rng.uniform(*p["rise"])))
-        br = wander_path(trunk[rng.randint(*p["fork"])], out, rng.uniform(*p["reach"]), 3, 0.25, rng)
-        tube(bm, br, lerp_radii(p["r"] * 0.4, 0.06, 4), 4, seed=10 + i)
-        clump(bm, br[-1] + Vector((0, 0, 0.4)), rng.uniform(*p["tip"]), p["squash"], rng, 8)
-        if i < p["mid"]:
-            clump(bm, br[1] + Vector((0, 0, 0.7)), rng.uniform(0.8, 1.0), p["squash"], rng, 6)
-    for offset, radius in p["top"]:
-        clump(bm, trunk[-1] + Vector(offset), radius, p["squash"], rng, 8)
+        t = (i / max(n - 1, 1)) ** p["crowd"]
+        at = (p["bare"][depth] + (1 - p["bare"][depth]) * t) * segs
+        k = min(int(at), segs - 1)
+        axis = (path[k + 1] - path[k]).normalized()
+        if p["flat"] and depth > 0:
+            side = Vector((0, 0, 1)).cross(axis).normalized() * (1 if i % 2 else -1)
+        else:
+            side = axis.orthogonal().normalized()
+            side.rotate(Quaternion(axis, turn + i * GOLDEN + rng.uniform(-0.25, 0.25)))
+        angle = p["angle"][depth] * rng.uniform(0.85, 1.15) * (p["lead"] if i == n - 1 else 1)
+        d = axis * math.cos(angle) + side * math.sin(angle) + Vector((0, 0, p["lift"]))
+        size = p["ratio"][depth] * (1 - p["taper"] * t) * rng.uniform(0.88, 1.12)
+        r = max((radius + (end - radius) * at / segs) * p["thin"], 0.014)
+        out += branch(bm, rng, p, path[k].lerp(path[k + 1], at - k), d, length * size, r, depth + 1, seed * 7 + i)
+    return out
 
 
-def birch(bm, rng, p):
-    """Thin white stem(s), short upward twigs each ending in a small elongated clump."""
-    for j, (lean, length, forks) in enumerate(p["stems"]):
-        segs = max(forks) + 1
-        trunk = wander_path(Vector((0, 0, 0)), Vector(lean), length, segs, 0.06, rng)
-        tube(bm, trunk, lerp_radii(p["r"], 0.04, segs + 1), 5, bumpy=0.08, seed=2 + j)
-        spin = rng.uniform(0, math.tau)
-        for i, k in enumerate(forks):
-            ang = spin + i * 2.4 + rng.uniform(-0.4, 0.4)  # golden-angle spread keeps the crown balanced
-            out = Vector((math.cos(ang), math.sin(ang), rng.uniform(0.9, 1.6)))
-            br = wander_path(trunk[k], out, rng.uniform(*p["reach"]), 2, 0.2, rng)
-            tube(bm, br, lerp_radii(0.05, 0.02, 3), 4, bumpy=0.0, seed=20 + 10 * j + i)
-            clump(bm, br[-1] + Vector((0, 0, 0.3)), rng.uniform(*p["leaf"]), p["squash"], rng, 6)
-        for dz, radius in p["top"]:
-            clump(bm, trunk[-1] + Vector((0, 0, dz)), radius, p["squash"], rng, 6)
-
-
-def whorl(bm, centre, radius, depth, segs, droop, rng):
-    """One conifer tier: a star-rimmed cone (alternating branch tips and notches) over a hollow umbrella underside."""
-    rot = rng.uniform(0, math.tau)
-    apex = bm.verts.new(centre + Vector((0, 0, depth)))
-    under = bm.verts.new(centre + Vector((0, 0, depth * 0.3)))
-    rim = []
-    for s in range(segs):
-        a = rot + math.tau * s / segs
-        if s % 2 == 0:  # branch tip: out and drooping
-            r, dz = radius * rng.uniform(0.9, 1.1), -droop * rng.uniform(0.7, 1.3)
-        else:  # notch between branches: in and higher
-            r, dz = radius * rng.uniform(0.6, 0.72), droop * 0.2
-        rim.append(bm.verts.new(centre + Vector((math.cos(a) * r, math.sin(a) * r, dz))))
-    faces = []
-    for s in range(segs):
-        faces.append(bm.faces.new((rim[s], rim[(s + 1) % segs], apex)))
-        faces.append(bm.faces.new((rim[(s + 1) % segs], rim[s], under)))
-    for f in faces:
+def leaf_ball(bm, centre, radius, squash, rng):
+    """The foliage of one shoot: a jittered icosahedron (20 triangles), turned any way up."""
+    turn = Euler([rng.uniform(0, math.tau) for _ in range(3)]).to_matrix().to_4x4()
+    res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=radius,
+                                     matrix=Matrix.Translation(centre) @ Matrix.Diagonal((1, 1, squash, 1)) @ turn)
+    for v in res["verts"]:
+        v.co += (v.co - centre) * rng.uniform(-0.15, 0.15)
+    for f in {f for v in res["verts"] for f in v.link_faces}:
         f.material_index = LEAVES
 
 
-def conifer(bm, rng, p):
-    """Straight trunk with stacked drooping whorls shrinking towards the top."""
-    lean = Vector((p["lean"], 0, 1))
-    z, radius, depth = p["z0"], p["radius"], p["depth"]
-    for _ in range(p["tiers"]):
-        whorl(bm, lean * z, radius, depth, p["segs"], p["droop"] * radius / p["radius"] + 0.1, rng)
-        top = z + depth
-        z += depth * p["step"]
-        radius *= p["shrink"]
-        depth *= 0.9
-    trunk = wander_path(Vector((0, 0, 0)), lean, top * 0.8, 3, 0.02, rng)
-    tube(bm, trunk, lerp_radii(p["r"], 0.06, 4), 5, bumpy=0.1, seed=3)
+def broadleaf(bm, rng, p):
+    """Oak and birch: a small ball of leaves at the tip of every last shoot."""
+    for i, (lean, height) in enumerate(p["stems"]):
+        for depth, path in branch(bm, rng, p, Vector((0, 0, 0)), Vector(lean), height, p["r"], seed=1 + i):
+            if depth == len(p["shoots"]) or depth == 0 and p["taper"]:  # the leader ends in leaves too
+                leaf_ball(bm, path[-1], rng.uniform(*p["leaf"]), p["squash"], rng)
 
+
+def needles(bm, path, width, sag):
+    """A spray of needles over a twig: a flat four-sided blade, ridged along the twig, its edges hanging."""
+    base, tip = path[0], path[-1] + (path[-1] - path[-2]) * 0.4
+    mid = base.lerp(tip, 0.4)
+    side = Vector((0, 0, 1)).cross(tip - base).normalized() * width
+    a, b, left, right = (bm.verts.new(v) for v in (
+        base + Vector((0, 0, 0.05)), tip, mid + side - Vector((0, 0, sag)), mid - side - Vector((0, 0, sag))))
+    for f in ((a, left, b), (a, b, right), (a, right, left), (left, right, b)):
+        bm.faces.new(f).material_index = LEAVES
+
+
+def conifer(bm, rng, p):
+    """Straight trunk, boughs shorter and shorter towards the top, each a flat copy of the tree."""
+    for depth, path in branch(bm, rng, p, Vector((0, 0, 0)), Vector((p["lean"], 0, 1)), p["height"], p["r"]):
+        reach = (path[-1] - path[0]).length
+        if depth > 0:
+            needles(bm, path, reach * p["blade"][depth - 1], reach * p["sag"])
+        else:  # the top shoot
+            top = path[-1]
+            for i in range(3):
+                a = math.tau * i / 3
+                needles(bm, [top - Vector((0, 0, 0.35)), top + Vector((math.cos(a) * 0.02, math.sin(a) * 0.02, 0.35))], 0.2, 0.25)
+
+
+# The fractal rule of each species (see branch); the variants below change some of it. `tube`: sides and
+# segments of a branch at each depth, `thin`: a shoot's radius against its parent's.
+FIR = dict(tube=[(5, 3), (3, 1), (0, 1)], wobble=0.02, angle=(1.5, 0.75), lead=1.0, taper=0.8, crowd=0.75, thin=0.3,
+           flat=True, blade=(0.3, 0.42), sag=0.42)
+OAK = dict(tube=[(6, 3), (5, 2), (4, 2), (3, 1)], wobble=0.14, bare=(0.75, 0.6, 0.5), ratio=(0.75, 0.72, 0.65), lead=0.25, taper=0.0, crowd=1.0,
+           thin=0.62, flat=False, leaf=(0.65, 0.9), squash=0.8)
+BIRCH = dict(tube=[(5, 5), (4, 2), (3, 1)], wobble=0.06, ratio=(0.28, 0.5), angle=(0.75, 0.6), lead=0.6, lift=0.25, taper=0.5, crowd=1.0, thin=0.45,
+             flat=False, leaf=(0.37, 0.52), squash=1.3)
 
 # species -> (builder, bark, leaves (palette names), [variant params]). Comments say what sets each variant apart.
 SPECIES = {
     "conifer": (conifer, "bark", "leaf_deep", [
-        # classic spruce: 5 even tiers from low down
-        dict(tiers=5, z0=1.0, radius=1.9, depth=2.0, shrink=0.78, step=0.55, segs=10, droop=0.35, lean=0.0, r=0.24),
-        # tall narrow fir: 7 tight slim tiers
-        dict(tiers=7, z0=0.6, radius=1.35, depth=2.0, shrink=0.85, step=0.6, segs=8, droop=0.25, lean=0.0, r=0.2),
-        # old pine-like: bare lower trunk, 4 wide gappy heavily drooping tiers, slight lean
-        dict(tiers=4, z0=2.4, radius=2.1, depth=1.4, shrink=0.72, step=0.8, segs=12, droop=0.6, lean=0.07, r=0.26),
+        # classic spruce: a regular cone from low down
+        dict(FIR, height=5.8, r=0.22, lean=0.0, shoots=(28, 4), bare=(0.22, 0.25), ratio=(0.33, 0.55), lift=-0.35),
+        # tall narrow fir: many short boughs
+        dict(FIR, height=7.0, r=0.2, lean=0.0, shoots=(34, 4), bare=(0.14, 0.25), ratio=(0.22, 0.55), lift=-0.4),
+        # old pine-like: bare lower trunk, few long heavily drooping boughs, slight lean
+        dict(FIR, height=6.1, r=0.26, lean=0.07, shoots=(20, 5), bare=(0.45, 0.25), ratio=(0.4, 0.5), lift=-0.5, taper=0.7),
     ]),
-    "oak": (oak, "bark", "leaf", [
-        # round crown: 5 branches, domed top
-        dict(height=2.9, lean=Vector((0, 0, 1)), r=0.42, branches=5, fork=(2, 4), rise=(0.6, 1.1), reach=(1.6, 2.2),
-             tip=(1.05, 1.35), mid=2, squash=0.75, spin=0.0, top=[((0, 0, 1.8), 1.6)]),
-        # spreading: short stout trunk, 4 long low near-horizontal limbs, flat wide crown
-        dict(height=2.4, lean=Vector((0, 0, 1)), r=0.48, branches=4, fork=(2, 3), rise=(0.35, 0.55), reach=(2.6, 3.0),
-             tip=(1.2, 1.45), mid=4, squash=0.6, spin=0.4, top=[((0, 0, 1.7), 1.6)]),
-        # tall leaning: 3 upswept branches, lopsided stacked crown
-        dict(height=3.4, lean=Vector((0.22, 0.08, 1)), r=0.38, branches=3, fork=(3, 4), rise=(1.2, 1.7), reach=(1.4, 1.9),
-             tip=(1.0, 1.25), mid=3, squash=0.8, spin=1.0, top=[((0.3, 0, 1.4), 1.4), ((-0.4, 0.3, 2.6), 1.0)]),
+    "oak": (broadleaf, "bark", "leaf", [
+        # round crown: four limbs forking three by three
+        dict(OAK, stems=[((0, 0, 1), 2.3)], r=0.4, shoots=(4, 3, 3), angle=(0.8, 0.65, 0.65), lift=0.15, wobble=0.08),
+        # spreading: short stout trunk, long low limbs, flat wide crown
+        dict(OAK, stems=[((0, 0, 1), 2.0)], r=0.46, shoots=(4, 3, 3), ratio=(1.0, 0.72, 0.65), angle=(1.05, 0.65, 0.6),
+             lead=0.8, lift=0.1, squash=0.65),
+        # tall leaning: three upswept limbs
+        dict(OAK, stems=[((0.22, 0.08, 1), 2.9)], r=0.36, shoots=(3, 3, 3), angle=(0.55, 0.6, 0.65), lift=0.3),
     ]),
-    "birch": (birch, "cream", "leaf_light", [
-        # single straight stem, twigs spread up the top half
-        dict(stems=[((0.05, 0, 1), 6.0, (3, 3, 4, 4))], r=0.14, reach=(0.8, 1.4), leaf=(0.55, 0.8), squash=1.4,
-             top=[(0.4, 0.8)]),
-        # tall slender leaner: twigs only near the top, narrow columnar crown
-        dict(stems=[((0.2, 0.05, 1), 5.6, (4, 5, 5))], r=0.12, reach=(0.5, 0.8), leaf=(0.45, 0.6), squash=1.9,
-             top=[(0.3, 0.6), (1.2, 0.45)]),
+    "birch": (broadleaf, "cream", "leaf_light", [
+        # single straight stem, shoots up most of its length
+        dict(BIRCH, stems=[((0.05, 0, 1), 6.4)], r=0.14, shoots=(9, 3), bare=(0.4, 0.4)),
+        # tall slender leaner: short shoots near the top, narrow columnar crown
+        dict(BIRCH, stems=[((0.2, 0.05, 1), 6.8)], r=0.12, shoots=(9, 3), bare=(0.48, 0.4), ratio=(0.2, 0.55)),
         # twin stem: two diverging trunks from the base
-        dict(stems=[((0.3, 0, 1), 5.8, (2, 3)), ((-0.25, 0.15, 1), 4.8, (3,))], r=0.11, reach=(0.7, 1.1),
-             leaf=(0.5, 0.7), squash=1.4, top=[(0.35, 0.7)]),
+        dict(BIRCH, stems=[((0.3, 0, 1), 6.0), ((-0.25, 0.15, 1), 5.0)], r=0.11, shoots=(6, 3), bare=(0.45, 0.4)),
     ]),
 }
 
