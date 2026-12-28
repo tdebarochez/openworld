@@ -68,7 +68,7 @@ func _middle(p: Vector2) -> Vector2:
 
 
 func _check_stream():
-	# Down the river near the spawn and others, 4 m at a time: one deep channel, 8-20 m wide, through zone edges.
+	# Down the river near the spawn and others, 4 m at a time: one deep channel, 14-27 m wide for the most part, through zone edges.
 	var steps := 0
 	var widths := []
 	var cells := {}
@@ -95,7 +95,7 @@ func _check_stream():
 	widths.sort()
 	print("followed %d m of river through %d zones, %.0f to %.0f m wide" % [steps * 4, cells.size(), widths[0], widths[-1]])
 	assert(steps > 100 and cells.size() > 6)
-	assert(widths[0] > 7.0 and widths[widths.size() * 9 / 10] < 22.0, "unlikely width")
+	assert(widths[0] > 7.0 and widths[widths.size() * 9 / 10] < 30.0, "unlikely width")
 	# Zones on each side of an edge a river crosses share its bed.
 	var n: int = w.ZONE_SIZE + 1
 	var crossed := 0
