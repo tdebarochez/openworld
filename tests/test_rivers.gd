@@ -33,7 +33,7 @@ func _check_field():
 			var u: float = w.uncut(x, z)
 			var h: float = w.bare(x, z)
 			assert(h <= u, "a river raised the ground at %d,%d" % [x, z])
-			assert(u < 20.0 or u - h < 3.0 and (u < 32.0 or h == u), "a river cuts the mountain at %d,%d" % [x, z])
+			assert(h == u or u < (27.0 if w._uplift(x, z, w.hilliness(x, z)) > 5.0 else 45.0), "a river cuts the mountain at %d,%d" % [x, z])
 			if u >= w.WATER_LEVEL:
 				land += 1
 				river += int(h < w.WATER_LEVEL)
@@ -72,7 +72,7 @@ func _check_stream():
 	var steps := 0
 	var widths := []
 	var cells := {}
-	for start in [Vector2(0, -75), Vector2(-990, -350), Vector2(330, 1080)]:
+	for start in [Vector2(103, -64), Vector2(1331, 896), Vector2(-1534, -1383), Vector2(1258, -1349)]:
 		for way in [1.0, -1.0]:
 			var p := _middle(start)
 			for i in 120:

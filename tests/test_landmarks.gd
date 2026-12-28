@@ -115,14 +115,16 @@ func _check_landmarks():
 			assert(trimeshes.is_empty() != (detail == w.Detail.FULL), "landmark collision in the wrong zones")
 	var sails_mat = w.landmark_meshes[w.Landmark.size()].surface_get_material(0)
 	assert(sails_mat is ShaderMaterial and "TIME" in sails_mat.shader.code, "sails don't turn in their shader")
-	# Distance from random points to the nearest landmark.
+	# Distance from random points of the land to the nearest landmark.
 	var rng := RandomNumberGenerator.new()
 	var dist := []
 	for i in 500:
 		var p := Vector2(rng.randf_range(-1800, 1800), rng.randf_range(-1800, 1800))
+		if w.uncut(p.x, p.y) < w.WATER_LEVEL:
+			continue  # nothing stands in the oceans
 		dist.append(sites.reduce(func(m, s): return minf(m, p.distance_to(Vector2(s.pos.x, s.pos.z))), INF))
 	dist.sort()
-	print("nearest landmark from random points: median %.0f m, 90%% %.0f m, max %.0f m" % [dist[250], dist[450], dist[-1]])
+	print("nearest landmark from random points of the land: median %.0f m, 90%% %.0f m, max %.0f m" % [dist[dist.size() / 2], dist[dist.size() * 9 / 10], dist[-1]])
 	assert(dist[-1] < 1000.0, "a spot more than 1 km from any landmark")
 	return true
 

@@ -14,7 +14,8 @@ func _initialize() -> void:
 func _drop_in_lake() -> void:  # after world _ready, which creates the player
 	for x in range(-1000, 1000, 8):
 		for z in range(-1000, 1000, 8):
-			if w.height(x, z) < -5.0:
+			# Open water all round: dropped from the air, the hen glides some 40 m before it lands.
+			if w.height(x, z) < -5.0 and range(8).all(func(i): return w.height(x + 50.0 * cos(i * TAU / 8.0), z + 50.0 * sin(i * TAU / 8.0)) < -2.0):
 				var spot := Vector3(x, 3, z)
 				w.add_zone(w.cell_of(spot))  # ground under the player before it falls
 				w.player.position = spot

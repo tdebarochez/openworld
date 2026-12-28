@@ -172,7 +172,7 @@ func _init() -> void:
 	assert(villages > 0 and roads > 0 and lamps > villages * 5)
 	assert(kinds.size() == w.HOUSE_KINDS, "every house kind is used")
 	assert(odd < houses * 0.2, "villages should keep mostly one style")
-	# Village density: about 50 villages in the 4 x 4 km round the origin (27 on the old 400 m grid),
+	# Village density: about 42 villages in the 4 x 4 km round the origin, 40 % of it oceans and snow;
 	# centres VILLAGE_SPACING apart, so no two villages' houses ever touch; one close to the spawn.
 	var centres: Array[Vector2] = []
 	var all_houses := []  # [house, village index]
@@ -197,7 +197,7 @@ func _init() -> void:
 			if h1[1] != h2[1]:
 				assert(Vector2(h1[0][0].x, h1[0][0].z).distance_to(Vector2(h2[0][0].x, h2[0][0].z)) >= w.house_radius[h1[0][2]] + w.house_radius[h2[0][2]], "houses of two villages overlap")
 	print("villages in 4 x 4 km round the origin: %d, nearest to the spawn %.0f m" % [centres.size(), nearest])
-	assert(centres.size() >= 45, "fewer villages than expected")
+	assert(centres.size() >= 38, "fewer villages than expected")
 	assert(nearest < 150.0, "no village near the spawn")
 	for k in w.HOUSE_KINDS:  # the collision box sits within the house, the lamps' keep-out area covers it
 		var hb := AABB(w.house_centres[k] - w.house_shapes[k].size / 2.0, w.house_shapes[k].size)
@@ -316,27 +316,28 @@ func _init() -> void:
 	quit()
 
 
-## Mountains twice as high as the old hills (±20 m, summits ~32 m), while plains (hilliness ≤ 0.2:
-## villages), lakes and shores keep exactly the old heights, but for the river valleys, which only go down.
+## High mountains, while the plains out of the hills, oceans and mountains keep exactly their own gentle
+## heights, but for the river valleys, which only go down.
 func _check_mountains(w):
 	var top := -INF
-	var all := 0
+	var plains := 0
 	var valley := 0
 	for x in range(-2000, 2000, 8):
 		for z in range(-2000, 2000, 8):
 			var h: float = w.height(x, z)
-			var n: float = w.noise.get_noise_2d(x, z)
-			var hill: float = w.hilliness(x, z)
-			var old := lerpf(n * 6.0 + 4.0, n * 35.0 + 5.0, hill)
 			top = maxf(top, h)
-			all += 1
-			if (hill <= 0.2 and h != old) or (h < w.WATER_LEVEL) != (old < w.WATER_LEVEL):  # a river's valley
+			var e: float = w.continent(x, z)
+			if w.hilliness(x, z) > 0.0 or e < w.SEA_FROM:
+				continue
+			plains += 1
+			var plain: float = w.noise.get_noise_2d(x, z) * 6.0 + 4.0
+			if not is_equal_approx(h, plain):  # a river's valley
 				valley += 1
-				assert(h < old and w._stream_dist(x, z, w.rivers.get_noise_2d(x, z)) < 50.0, "plains or shore changed at %d,%d" % [x, z])
-	print("changed by the rivers: %.1f %% of the ground" % (100.0 * valley / all))
-	assert(valley > 0 and valley < all * 0.15, "rivers everywhere")
+				assert(h < plain and w._stream_dist(x, z, w.rivers.get_noise_2d(x, z)) < 50.0, "plains changed at %d,%d" % [x, z])
+	print("changed by the rivers: %.1f %% of the plains" % (100.0 * valley / plains))
+	assert(valley > 0 and valley < plains * 0.3, "rivers everywhere")
 	print("highest summit within 2 km: %.1f m" % top)
-	assert(top >= 64.0, "mountains dropped back: %.1f m, old hills reached 32.3 m" % top)
+	assert(top >= 64.0, "mountains dropped back: %.1f m" % top)
 	return true
 
 

@@ -56,7 +56,10 @@ func _init() -> void:
 	_run(birds, near, 0.6)
 	assert(target.state == birds.State.FLYING, "bird did not flee")
 	assert(birds.chirps > calls, "no call on take-off")
-	_run(birds, near, 25.0)
+	for i in 25:  # it may hop on once landed: stop at its first perch
+		_run(birds, near, 1.0)
+		if target.state == birds.State.PERCHED:
+			break
 	assert(target.state == birds.State.PERCHED, "fleeing bird never landed")
 	assert(birds._hdist(target.pos, near) > birds.FLEE_RADIUS, "landed next to the player")
 	for b in birds.tree_birds:  # nobody stays perched within the flee radius
