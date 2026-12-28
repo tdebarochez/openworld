@@ -10,7 +10,7 @@ signal finished(ok: bool)
 
 const TOTAL := 16.7  # ms, every option off: 60 frames per second
 const BUDGET := {  # ms added by each option of gfx.gd
-	"clouds": 12.0, "planar": 9.0, "motion": 5.5, "shadows": 4.5, "sss": 4.0, "ssao": 3.0, "volumetric": 1.5, "branches": 3.0,
+	"clouds": 12.0, "planar": 9.0, "motion": 5.5, "shadows": 4.5, "sss": 4.0, "ssao": 3.0, "volumetric": 1.5, "branches": 1.5,
 	"noise": 1.5, "normal": 1.5}
 const OTHER_OPTION := 1.0  # ms, for each option not listed above
 const WEB_TOTAL := 25.0  # 40 frames per second

@@ -128,10 +128,10 @@ Cible : 60 images par seconde, soit **16,7 ms par image**, sur un M1 Pro en 2560
 | Rayons de lumière | + 0,8 et 1,3 ms | + 1,5 ms |
 | Bruit procédural | + 0,8 et 1,1 ms | + 1,5 ms |
 | Relief des surfaces | + 0,9 et 0,9 ms | + 1,5 ms |
-| Branches des arbres « Denses » | pas encore mesuré | + 3 ms (provisoire) |
+| Branches des arbres « Denses » (sur secteur) | + 0,3 et moins de 0,1 ms | + 1,5 ms |
 | Chaque autre option | moins de 0,8 ms | + 1 ms |
 
-Le coût d'une option est le temps qu'elle ajoute quand on l'active seule, au village ou au bord d'un lac : le plus élevé des deux compte. Les rayons de lumière sont mesurés à 19 h, soleil bas, et le flou de mouvement en tournant la tête. Mesures faites sur batterie, en mode économie d'énergie ; d'un passage à l'autre, l'image entière varie d'environ 2 ms et une option d'environ 1 ms : refaire la mesure avant de conclure à un petit dépassement.
+Le coût d'une option est le temps qu'elle ajoute quand on l'active seule, au village ou au bord d'un lac : le plus élevé des deux compte. Les rayons de lumière sont mesurés à 19 h, soleil bas, et le flou de mouvement en tournant la tête. Sauf mention « sur secteur », mesures faites sur batterie, en mode économie d'énergie ; d'un passage à l'autre, l'image entière varie d'environ 2 ms et une option d'environ 1 ms : refaire la mesure avant de conclure à un petit dépassement.
 
 Dans l'image sans option, au village, chaque élément a aussi son budget. Son coût est le temps gagné quand on le retire ; ces coûts se recoupent (un arbre projette aussi une ombre), leur somme ne donne pas le total.
 
@@ -139,7 +139,7 @@ Dans l'image sans option, au village, chaque élément a aussi son budget. Son c
 |---|---|---|
 | Terrain | 1,9 et 2,3 ms | 3,5 ms |
 | Ombres du soleil | 1,6 et 2,2 ms | 3,0 ms |
-| Arbres | 2,1 et 1,6 ms | 2,5 ms |
+| Arbres (à branches fractales, sur secteur) | 1,6 et 2,3 ms | 2,5 ms |
 | Buissons | 1,2 et 0,9 ms | 1,5 ms |
 | Fleurs | 0,4 et 1,1 ms | 1,5 ms |
 | Maisons | 0,5 et 0,3 ms | 0,8 ms |
