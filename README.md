@@ -13,6 +13,7 @@ Le monde se génère au fil des déplacements : prairies, forêts, rivières, la
 - **Le monde** : il est découpé en zones de 128 m, construites autour du joueur. Sur ordinateur, elles sont construites en arrière-plan. Leur détail diminue avec la distance, et la portée de vue va jusqu'à 2 km.
 - **Les paysages** : prairies, forêts de trois essences, bosquets en lisière, lacs, montagnes enneigées en hiver et fleurs.
 - **Les rivières** : elles serpentent dans les plaines d'un lac à l'autre, larges de 15 à 20 m, et on peut y nager. Elles naissent au pied des collines, sans entailler les montagnes. Les routes les franchissent sur des ponts de pierre.
+- **Les chemins** : ils relient les villages voisins en suivant le relief, contournent les forêts de clairière en clairière, les lacs et les autres villages. Deux chemins qui vont du même côté se rejoignent.
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
   - des chats sur les bancs ;
@@ -245,6 +246,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `daynight.gd` | Heure du jour, soleil, lune, ciel, étoiles, étalonnage des couleurs |
 | `seasons.gd` | Saisons : couleurs, feuillage, neige, fleurs |
 | `weather.gd` | Météo, pluie, neige, orages |
+| `roads.gd` | Tracé des chemins entre les villages : le moins de montées et de forêt possible |
 | `erosion.gd` | Érosion hydraulique des montagnes : ravines et vallées |
 | `water.gd` | Eau des lacs et des rivières : vagues de Gerstner, écume sur les crêtes |
 | `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |

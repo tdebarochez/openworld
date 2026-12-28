@@ -231,7 +231,7 @@ const SAINTS := ["Martin", "Jory", "Brice", "Aubin", "Amans", "Géraud", "Fiacre
 const ROAD_HALF := 2.0  # road half-width, metres
 const ROAD_LINKS := 2  # each village gets a road to its nearest villages…
 const ROAD_MAX := 900.0  # …within this distance
-const ROAD_BRIDGES := 2  # rivers one road may cross in a row
+const ROAD_BRIDGES := 4  # most bridges on one road
 const RIVER_BRIDGE_GRID := 64.0  # one possible crossing per square of a river (river_bridge)
 const BRIDGE_RUN := 2.5  # m of straight road before and after a bridge
 const LINK_OFFSETS: Array[Vector2i] = [  # squares searched for neighbours (5x5 minus the centre)
@@ -262,6 +262,7 @@ var noise := FastNoiseLite.new()
 var broad := FastNoiseLite.new()  # `noise` without its fine octaves: the hills' large shape (mountains)
 var rivers := FastNoiseLite.new()  # its zero line is where the rivers run (_river)
 var erosion := preload("res://erosion.gd").new()  # ravines in the mountains, part of height()
+var ways := preload("res://roads.gd").new()  # finds the roads' ways
 var seasons := preload("res://seasons.gd").new()
 var terrain_mat: ShaderMaterial = seasons.terrain_mat  # recolours the vertex colours per season
 var ground: Array = seasons.GROUND[seasons.Season.SUMMER]  # sand, rock, peak, grass, road: baked into the terrain
@@ -351,6 +352,7 @@ func _init() -> void:
 	rivers.fractal_gain = 0.4
 	rivers.offset = RIVER_OFFSET
 	erosion.world = self
+	ways.world = self
 	seasons.world = self
 	add_child(seasons)
 	water_mat.albedo_color = Color(seasons.colour("water"), 0.75)
@@ -968,9 +970,9 @@ static func _near_line(p: Vector2, lines: Array, r: float) -> bool:
 	return false
 
 
-## Dirt road between neighbouring villages a and b as a polyline (world x/z), gently curved; empty when
-## either village is missing or the road would cross a lake, a steep slope or a river nowhere fit for a
-## bridge. road(a, b) == road(b, a).
+## Dirt road between neighbouring villages a and b as a polyline (world x/z), following the relief and
+## going round the forests (roads.gd); empty when either village is missing or there is no way round the
+## lakes and steep slopes, or over the rivers. road(a, b) == road(b, a).
 func road(a: Vector2i, b: Vector2i) -> PackedVector2Array:
 	return _route(a, b).line
 
@@ -1003,68 +1005,25 @@ func _nearest_villages(g: Vector2i) -> Array:
 func _road(a: Vector2i, b: Vector2i) -> Dictionary:
 	var va := village_site(a)
 	var vb := village_site(b)
-	if not (va.is_empty() or vb.is_empty()) and (b in _nearest_villages(a) or a in _nearest_villages(b)):
-		var p0: Vector2 = va.centre
-		var p2: Vector2 = vb.centre
-		var bend := float(hash(Vector4i(noise.seed + 4, a.x, a.y, b.x * 7 + b.y)) & 0xFF) / 255.0 - 0.5
-		# Everyone looking for the roads around looks this far from the villages (layout, _roads_near).
-		var bb := Rect2(p0, Vector2.ZERO).expand(p2).grow(p0.distance_to(p2) * 0.25)
-		for side in [0.4, -0.4]:  # bent the other way if need be: a river's banks leave fewer ways through
-			var r := _trace(p0, (p0 + p2) / 2.0 + (p2 - p0).orthogonal() * bend * side, p2, ROAD_BRIDGES)
-			if not r.is_empty() and Array(r.line).all(func(p): return bb.has_point(p)):
-				return r
-	return {"line": PackedVector2Array(), "bridges": []}
+	if va.is_empty() or vb.is_empty() or not (b in _nearest_villages(a) or a in _nearest_villages(b)):
+		return {"line": PackedVector2Array(), "bridges": []}
+	var bounds := road_bounds(va.centre, vb.centre)
+	var others := []
+	var around := bounds.grow(VILLAGE_REACH)
+	var lo := Vector2i((around.position / VILLAGE_GRID).floor())
+	var hi := Vector2i((around.end / VILLAGE_GRID).floor())
+	for gx in range(lo.x, hi.x + 1):
+		for gz in range(lo.y, hi.y + 1):
+			var g := Vector2i(gx, gz)
+			if g != a and g != b and not village_site(g).is_empty():
+				others.append(village_site(g).centre)
+	return ways.find(va.centre, vb.centre, bounds, others, ROAD_BRIDGES)
 
 
-## Road along the quadratic Bézier p0, p1, p2: {"line", "bridges"}, or {} where it can't go. At a river it
-## turns to one of the nearest bridges, straight over it, and on to p2 along a new curve; at most
-## `bridges` times.
-func _trace(p0: Vector2, p1: Vector2, p2: Vector2, bridges: int) -> Dictionary:
-	var step := maxi(1, ceili(p0.distance_to(p2) / 16.0 / 4.0))  # samples ≤ ~4 m apart, one in `step` kept
-	var pts := PackedVector2Array()
-	for i in 16 * step + 1:
-		var t := i / (16.0 * step)
-		pts.append(p0.lerp(p1, t).lerp(p1.lerp(p2, t), t))
-	var line := PackedVector2Array()
-	for i in pts.size():
-		var p := pts[i]
-		if bare(p.x, p.y) < WATER_LEVEL + 0.5:
-			var j := i
-			while j < pts.size() and bare(pts[j].x, pts[j].y) < WATER_LEVEL + 0.5:
-				if uncut(pts[j].x, pts[j].y) < WATER_LEVEL + 0.5:
-					return {}  # a lake
-				j += 1
-			return _cross(p0, pts[(i + j) / 2], p2, bridges) if bridges > 0 else {}
-		if i % step == 0:
-			if _normal(p.x, p.y, bare).y < 0.85:  # steep slope
-				return {}
-			line.append(p)
-	return {"line": line, "bridges": []}
-
-
-## _trace()'s road from p0 to p2 over the river it meets at `ford`.
-func _cross(p0: Vector2, ford: Vector2, p2: Vector2, bridges: int) -> Dictionary:
-	var g := Vector2i((ford / RIVER_BRIDGE_GRID).floor())
-	var near := []
-	for dx in range(-1, 2):
-		for dz in range(-1, 2):
-			var b := river_bridge(g + Vector2i(dx, dz))
-			if not b.is_empty():
-				near.append([ford.distance_to(Vector2(b.pos.x, b.pos.z)), b])
-	near.sort_custom(func(a, b): return a[0] < b[0])
-	for e in near.slice(0, 4):
-		var c := Vector2(e[1].pos.x, e[1].pos.z)
-		var d := Vector2(cos(e[1].yaw), -sin(e[1].yaw))  # along the deck, the way the road goes
-		d *= 1.0 if d.dot(p2 - p0) > 0.0 else -1.0
-		var on: Vector2 = c - d * (BRIDGE_END * e[1].scale + BRIDGE_RUN)
-		var off: Vector2 = c + d * (BRIDGE_END * e[1].scale + BRIDGE_RUN)
-		var before := _trace(p0, on - d * on.distance_to(p0) * 0.4, on, bridges - 1)
-		if before.is_empty():
-			continue
-		var after := _trace(off, off + d * off.distance_to(p2) * 0.4, p2, bridges - 1)
-		if not after.is_empty():
-			return {"line": before.line + after.line, "bridges": before.bridges + [e[1]] + after.bridges}
-	return {}
+## Where the road between villages centred at `a` and `b` may go. Everyone looking for the roads around
+## looks this far from the villages (layout, _roads_near).
+static func road_bounds(a: Vector2, b: Vector2) -> Rect2:
+	return Rect2(a, Vector2.ZERO).expand(b).grow(a.distance_to(b) * 0.25)
 
 
 ## The one place roads may cross a river in the RIVER_BRIDGE_GRID square `g`: a stone bridge square to the
@@ -1094,9 +1053,11 @@ func _river_bridge(g: Vector2i) -> Dictionary:
 		var c: Vector2 = p + d * (bank[1] - bank[0]) / 2.0
 		var sx := 0.6
 		while sx < 1.21:  # the shortest that rests on both banks
-			var b := _bridge_fit(c, d, sx) if 13.0 * sx > (bank[0] + bank[1]) / 2.0 else {}
+			var b := _bridge_fit(c, d, sx, bare) if 13.0 * sx > (bank[0] + bank[1]) / 2.0 else {}
 			if not b.is_empty():
-				return b
+				# bare() is the ground to within its rise (height()): not among the mountains, then.
+				var ends := [c - d * BRIDGE_END * sx, c + d * BRIDGE_END * sx]
+				return b if ends.all(func(q): return _uplift(q.x, q.y, hilliness(q.x, q.y)) < 0.05) else {}
 			sx += 0.05
 	return {}
 
@@ -1216,8 +1177,7 @@ func _roads_near(p: Vector2, r: float) -> Array:
 				var sb := village_site(g + d)
 				if d.x < 0 or (d.x == 0 and d.y < 0) or sb.is_empty():
 					continue  # each pair once
-				var bb := Rect2(sa.centre, Vector2.ZERO).expand(sb.centre)
-				if bb.grow(sa.centre.distance_to(sb.centre) * 0.25 + r).has_point(p):
+				if road_bounds(sa.centre, sb.centre).grow(r).has_point(p):
 					out.append(road(g, g + d))
 	return out
 
@@ -1400,11 +1360,11 @@ func _bridge_site(inner: Rect2, rng: RandomNumberGenerator, roads: Array) -> Dic
 
 
 ## The stone bridge centred on `c` over the water along the unit vector `d`, stretched by `sx`: {"pos",
-## "yaw", "scale"}, or {} unless both its ramps meet the banks.
-func _bridge_fit(c: Vector2, d: Vector2, sx: float) -> Dictionary:
+## "yaw", "scale"}, or {} unless both its ramps meet the banks. `level`: height(), or bare().
+func _bridge_fit(c: Vector2, d: Vector2, sx: float, level: Callable = height) -> Dictionary:
 	var at := func(s: float, w: float) -> float:
 		var q: Vector2 = c + d * s * sx + d.orthogonal() * w
-		return height(q.x, q.y) - WATER_LEVEL
+		return level.call(q.x, q.y) - WATER_LEVEL
 	if at.call(0.0, 0.0) > -0.1 or at.call(0.0, 6.0) > -0.1 or at.call(0.0, -6.0) > -0.1:
 		return {}
 	# Foot above the water (e): on the lower bank, raised until the deck clears the ground by 0.35 m.
@@ -1510,8 +1470,7 @@ func layout(cell: Vector2i) -> Dictionary:
 				var sb := village_site(g + d)
 				if sb.is_empty():
 					continue
-				var bb := Rect2(sa.centre, Vector2.ZERO).expand(sb.centre)
-				if not bb.grow(sa.centre.distance_to(sb.centre) * 0.25).intersects(rect):
+				if not road_bounds(sa.centre, sb.centre).intersects(rect):
 					continue  # can't reach this zone, skip before sampling the road
 				var line := road(g, g + d)
 				for b in road_bridges(g, g + d):
