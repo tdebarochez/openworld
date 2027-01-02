@@ -421,6 +421,19 @@ func _check_shading(w):
 			assert(is_equal_approx(here.road_edge[z * n + zn], east.road_edge[z * n]), "the road breaks at the zone's edge")
 			crossed += int(here.road_edge[z * n + zn] < 0.0)
 	assert(crossed > 0, "no road crosses these zones' edges: nothing tested")
+	# Water: near zones' mesh knows the ground under each of its points, for the waves to die down by the shore.
+	var wet := Vector2i(-1, -1)
+	w.add_zone(wet)
+	var waters: Array = w.zones[wet].get_children().filter(func(m): return m.is_in_group(&"water"))
+	assert(waters.size() == 1, "no river through zone %s: pick another one" % wet)
+	for m: MeshInstance3D in waters:
+		var arrays: Array = m.mesh.surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var bottom: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+		assert(m.mesh.surface_get_material(0) == w.water_mat and bottom.size() == points.size() and points.size() == n * n)
+		for at in range(0, points.size(), 97):
+			var q: Vector3 = w.zones[wet].position + points[at]
+			assert(absf(bottom[at] - w.height(q.x, q.z)) < 1e-3, "the water doesn't know its depth")
 	# Models: baked vertex colour darker at the foot than at the top.
 	for m: Mesh in [w.species[w.TreeKind.OAK * w.TREE_VARIANTS], w.house_meshes[0], w.rock_meshes[0], w.bush_meshes[0]]:
 		var top := m.get_aabb().end.y

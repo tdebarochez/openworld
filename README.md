@@ -253,7 +253,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `weather.gd` | Météo, pluie, neige, orages |
 | `roads.gd` | Tracé des chemins entre les villages : le moins de montées et de forêt possible |
 | `erosion.gd` | Érosion hydraulique des montagnes : ravines et vallées |
-| `water.gd` | Eau des océans, des lacs et des rivières : vagues de Gerstner, écume sur les crêtes |
+| `water.gd` | Eau des océans, des lacs et des rivières : vagues de Gerstner, écume sur les crêtes, calme au bord |
 | `clouds.gd` | Nuages, en volume (raymarching) ou à plat selon l'option graphique |
 | `life.gd` | Vie des villages : fumée, fenêtres, linge, forges, troupeaux |
 | `ambience.gd` | Sons d'ambiance selon le lieu |

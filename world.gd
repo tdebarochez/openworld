@@ -308,8 +308,8 @@ var daynight  # daynight.gd, made in _ready
 var weather  # weather.gd, same
 var gfx := preload("res://gfx.gd").new()  # graphics options
 var water_mat = preload("res://water.gd").new()  # untyped: dynamic (_get/_set) properties
-var water_near := PlaneMesh.new()  # fine enough for the waves; far zones' water is a flat quad
-var water_far := PlaneMesh.new()
+var water_grid := PackedVector3Array()  # 1 m, for the waves: the vertices of every FULL zone's water (_water_mesh)…
+var water_far := PlaneMesh.new()  # …and the flat quad of the others
 var mist := MeshInstance3D.new()  # full-screen morning mist (MIST_SHADER), shown by daynight.gd
 var mist_mat := ShaderMaterial.new()  # its uniforms: daynight.gd sets them every frame
 var species: Array[Mesh] = []  # indexed by kind * TREE_VARIANTS + variant
@@ -409,11 +409,11 @@ func _init() -> void:
 	seasons.world = self
 	add_child(seasons)
 	water_mat.albedo_color = Color(seasons.colour("water"), 0.75)
-	for m: PlaneMesh in [water_near, water_far]:
-		m.size = Vector2(ZONE_SIZE, ZONE_SIZE)
-		m.material = water_mat
-	water_near.subdivide_width = ZONE_SIZE - 1  # 1 m
-	water_near.subdivide_depth = ZONE_SIZE - 1
+	water_far.size = Vector2(ZONE_SIZE, ZONE_SIZE)
+	water_far.material = water_mat
+	for z in ZONE_SIZE + 1:
+		for x in ZONE_SIZE + 1:
+			water_grid.append(Vector3(x - ZONE_SIZE / 2, 0, z - ZONE_SIZE / 2))
 	# Models from tools/make_trees.py and tools/make_rocks.py (Blender), base at origin.
 	for file in ["conifer", "oak", "birch"]:  # TreeKind order
 		for v in TREE_VARIANTS:
@@ -2132,6 +2132,20 @@ static func _block_has_road(mask: PackedByteArray, x0: int, z0: int, size: int) 
 	return false
 
 
+## The water of a FULL zone: the terrain's own grid, flat, with the ground's height for water.gd to calm the
+## waves by the shore.
+func _water_mesh(d: Dictionary) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = water_grid
+	arrays[Mesh.ARRAY_CUSTOM0] = d.heights
+	arrays[Mesh.ARRAY_INDEX] = d.arrays[Mesh.ARRAY_INDEX]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	mesh.surface_set_material(0, water_mat)
+	return mesh
+
+
 ## Light part, main thread: turn built data into nodes.
 func _attach_zone(d: Dictionary) -> void:
 	var cell: Vector2i = d.cell
@@ -2304,7 +2318,7 @@ func _attach_zone(d: Dictionary) -> void:
 	if d.min_h < WATER_LEVEL:
 		zone.set_meta(&"wet", true)
 		var water := MeshInstance3D.new()
-		water.mesh = water_near if d.detail == Detail.FULL else water_far
+		water.mesh = _water_mesh(d) if d.detail == Detail.FULL else water_far
 		water.extra_cull_margin = 1.0  # the waves
 		water.position.y = WATER_LEVEL
 		water.layers = gfx.WATER_LAYER
