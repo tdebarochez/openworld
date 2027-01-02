@@ -550,13 +550,18 @@ func _cut(mesh: ArrayMesh, above: bool) -> ArrayMesh:
 
 func _ready() -> void:
 	_setup_environment()
-	for c in missing_cells_near(Vector3.ZERO):  # whole view up front (~40 ms per zone)
-		add_zone(c)
 	player = preload("res://player.gd").new()
 	player.world = self
-	add_child(player)
 	# Feet (1 m below the centre) 0.1 m up: landed within AIR_GRACE; from higher the hen glides off.
 	player.position = Vector3(0, maxf(height(0, 0), WATER_LEVEL) + 1.1, 0)
+	if get_tree().current_scene == self:  # the game, not a test's or a tool's world
+		var resume := preload("res://resume.gd").new()
+		resume.world = self
+		resume.restore()
+		add_child(resume)
+	add_child(player)
+	for c in missing_cells_near(player.position):  # whole view up front (~40 ms per zone)
+		add_zone(c)
 	seasons.setup()
 	gfx.world = self
 	gfx.setup()
