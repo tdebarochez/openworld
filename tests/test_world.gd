@@ -405,6 +405,22 @@ func _check_shading(w):
 	for z in cn:
 		for x in cn:
 			assert(coarse[z * cn + x].is_equal_approx(full[z * w.COARSE_RES * n + x * w.COARSE_RES]), "coarse shading differs")
+	# Roads: the mesh tells how far their edge is, negative on the ROAD mask, and the same on both sides
+	# of a zone's edge (seasons.TERRAIN_SHADER draws them from it).
+	var zn: int = w.ZONE_SIZE
+	var crossed := 0
+	for c in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)]:
+		var here: Dictionary = w.layout(c)
+		var east: Dictionary = w.layout(c + Vector2i(1, 0))
+		for z in n:
+			for x in n:
+				var d: float = here.road_edge[z * n + x]
+				assert(d <= w.ROAD_FADE and (d <= 0.0 or here.mask[z * n + x] != w.ROAD), "road mask and distance disagree")
+				if x + 1 < n:
+					assert(absf(d - here.road_edge[z * n + x + 1]) < 1.01, "the distance to the road jumps")
+			assert(is_equal_approx(here.road_edge[z * n + zn], east.road_edge[z * n]), "the road breaks at the zone's edge")
+			crossed += int(here.road_edge[z * n + zn] < 0.0)
+	assert(crossed > 0, "no road crosses these zones' edges: nothing tested")
 	# Models: baked vertex colour darker at the foot than at the top.
 	for m: Mesh in [w.species[w.TreeKind.OAK * w.TREE_VARIANTS], w.house_meshes[0], w.rock_meshes[0], w.bush_meshes[0]]:
 		var top := m.get_aabb().end.y

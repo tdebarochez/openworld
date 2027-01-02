@@ -12,7 +12,7 @@ const SEASON_KEYS := ["summer", "autumn", "winter", "spring"]  # as in assets/fl
 # Every colour of the game, by name (assets/palette.json, also read by tools/make_*.py).
 static var palette: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/palette.json"))
 # Ground colours (sRGB) per season: sand, rock, peak, grass, road. Summer = world._ground_color and
-# world.road_color, which the terrain shader uses as keys to recognise each category in the mesh.
+# world.road_color, as on the map.
 var GROUND := SEASON_KEYS.map(func(s): return colours(palette.ground[s]))
 var MEADOW := SEASON_KEYS.map(func(s): return colours(palette.meadow[s]))  # grass in dips, in light patches
 var AUTUMN_LEAVES := colours(palette.autumn_leaves)
@@ -35,7 +35,10 @@ static func colour(key: String) -> Color:
 static func colours(keys: Array) -> Array:
 	return keys.map(colour)
 
-# Vertex colour = ground category key; UV = world._build_zone's baked shading: x = meadow patch
+# What the ground is made of is worked out per pixel (materials()), by the rules of world._ground_color:
+# height and slope, both continuous, so the edges are smooth curves instead of following the 1 m grid.
+# Roads come from the mesh: COLOR.a = distance to their edge (world._build_zone).
+# UV = world._build_zone's baked shading: x = meadow patch
 # (-1 deep green dip .. 1 light yellow-green patch, on the grass only; ±6 % value elsewhere),
 # y = light multiplier (hollows, crests, forest floor, contact shade under trees, bushes, rocks, houses).
 # Painted relief for eye level, computed here so zones don't cost more to build:
@@ -47,8 +50,15 @@ static func colours(keys: Array) -> Array:
 #   grazing angles don't shimmer; the baked ~30-120 m patches carry on beyond.
 const TERRAIN_SHADER := """
 shader_type spatial;
-uniform vec3 key[5];  // summer ground colours as stored in the mesh (sRGB)
-uniform vec3 to[5];   // this season's colours (sRGB)
+uniform vec3 to[5];   // this season's colours (sRGB): sand, rock, peak, grass, road
+// world.gd's limits, set in setup(): heights of the water, of the top of the beaches and of the snow,
+// slope (normal's y) of the cliffs, m of distance to the road over COLOR.a's range.
+uniform float water_level = 0.0;
+uniform float beach_top = 1.5;
+uniform float snow_line = 44.0;
+uniform float cliff = 0.8;
+uniform float road_range = 6.0;
+const float EDGE = 0.45;  // m either side of an edge over which the two materials blend
 uniform vec3 meadow[2];  // this season's grass in dips and in light patches (sRGB)
 uniform vec3 sun_dir = vec3(0.4, 0.8, 0.4);  // towards the sun (or moon)
 const float SLOPE_GAIN = 8.0;  // horizontal normal × this = full warm/cool shift (plains slope ≤ ~0.15)
@@ -66,14 +76,12 @@ uniform bool photo_on = false;
 uniform bool winter = false;
 uniform sampler2DArray photos : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray photo_bumps : filter_linear_mipmap_anisotropic, repeat_enable;
-varying vec4 layers;  // share of each
 varying vec3 at;  // world
 varying vec3 wn;  // world normal
-varying float rock;
-varying vec3 col;
+varying vec3 tint;  // light on the ground, times any colour (sRGB)
+varying vec3 col;  // the grass, lit
 varying vec3 lo;  // the meadow pair, lit like col
 varying vec3 hi;
-varying float grass;
 varying vec2 wxz;
 vec3 linear(vec3 c) {  // same conversion as StandardMaterial3D's vertex_color_is_srgb
 	return OUTPUT_IS_SRGB ? c : mix(pow((c + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), c * (1.0 / 12.92), lessThan(c, vec3(0.04045)));
@@ -92,29 +100,33 @@ float octave(vec2 p) {  // faded out as one pixel spans a noise cell
 	return value_noise(p) * clamp(1.5 - 1.5 * length(fwidth(p)), 0.0, 1.0);
 }
 void vertex() {
-	int k = 0;
-	for (int i = 1; i < 5; i++) {
-		if (distance(COLOR.rgb, key[i]) < distance(COLOR.rgb, key[k])) k = i;
-	}
-	col = to[k];
-	grass = k == 3 ? 1.0 : 0.0;
-	rock = k == 1 ? 1.0 : 0.0;
-	if (k == 3) {
-		col = mix(col, meadow[UV.x > 0.0 ? 1 : 0], abs(UV.x));
-	} else {
-		col *= 1.0 + 0.06 * UV.x;
-	}
 	vec2 s = sun_dir.xz;
 	float facing = clamp(dot(NORMAL.xz, s) * inversesqrt(dot(s, s) + 1e-4) * SLOPE_GAIN, -1.0, 1.0);
-	vec3 tint = UV.y * mix(vec3(1.0), facing > 0.0 ? SUNNY : SHADY, abs(facing));
-	col = linear(col * tint);
+	tint = UV.y * mix(vec3(1.0), facing > 0.0 ? SUNNY : SHADY, abs(facing));
+	col = linear(mix(to[3], meadow[UV.x > 0.0 ? 1 : 0], abs(UV.x)) * tint);
 	lo = linear(meadow[0] * tint);
 	hi = linear(meadow[1] * tint);
 	at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wxz = at.xz;
 	wn = NORMAL;
-	layers = vec4(0.0);
-	layers[k == 1 ? 2 : (k == 2 || (winter && k != 4) ? 3 : (k == 3 ? 0 : 1))] = 1.0;
+}
+float past(float d, float w) {  // 0..1 as `d` goes from -w to w
+	return smoothstep(-w, w, d);
+}
+// Shares of sand, rock, peak and road; the rest is grass. `road`: m past the road's edge.
+vec4 materials(float road) {
+	vec3 n = normalize(wn);
+	float per_m = n.y / max(length(n.xz), 0.08);  // m along the ground for one of height (bounded: flats)
+	float px = length(fwidth(wxz));  // far away, blend over a pixel at least
+	float wobble = 0.0;  // m: edges wander a little, rather than following the contour lines
+	if (noise_on) wobble = 0.5 * octave(wxz * 0.45 + 11.0) + 0.25 * octave(wxz * 1.7 + 5.0);
+	float sand = past((beach_top - at.y) * per_m + wobble, EDGE + px);
+	float rock = past(cliff - n.y + 0.04 * wobble, 0.03 + fwidth(n.y));
+	float peak = past((at.y - snow_line) * per_m + 2.0 * wobble, 1.5 * EDGE + px);
+	float way = past(0.6 * wobble - road, EDGE + px) * smoothstep(0.0, 0.2, at.y - water_level);
+	rock *= 1.0 - sand;
+	peak *= (1.0 - sand) * (1.0 - rock);
+	return vec4(vec3(sand, rock, peak) * (1.0 - way), way);
 }
 // Adds `share` of a layer seen along one axis: its colour, its bumps (`right`, `up`: the picture's axes
 // in the world) and its roughness. Explicit gradients: the calls are behind conditions.
@@ -124,7 +136,7 @@ void lay(float layer, vec2 uv, vec2 dx, vec2 dy, float share, vec3 right, vec3 u
 	bump += (right * (b.x * 2.0 - 1.0) + up * (b.y * 2.0 - 1.0)) * share;
 	rough += b.z * share;
 }
-void ground_photo(inout vec3 albedo, inout vec3 normal, inout float rough, mat4 view) {
+void ground_photo(vec4 layers, inout vec3 albedo, inout vec3 normal, inout float rough, mat4 view) {
 	vec3 c = vec3(0.0);
 	vec3 bump = vec3(0.0);
 	float r = 0.0;
@@ -157,18 +169,27 @@ void ground_photo(inout vec3 albedo, inout vec3 normal, inout float rough, mat4 
 	rough = r;
 }
 void fragment() {
-	ALBEDO = col;
+	vec4 m = materials((0.5 - COLOR.a) * road_range);
+	float rock = m.y;
+	float grass = clamp(1.0 - m.x - m.y - m.z - m.w, 0.0, 1.0);
+	vec3 base = col;
+	if (grass < 0.999) {
+		vec3 bare = (to[0] * m.x + to[1] * m.y + to[2] * m.z + to[4] * m.w) / max(1.0 - grass, 1e-3);
+		base = mix(linear(bare * (1.0 + 0.06 * UV.x) * tint), col, grass);
+	}
+	ALBEDO = base;
 	if (noise_on) {
 		float n = 0.55 * octave(wxz * (1.0 / 10.0)) + 0.45 * octave(wxz * (1.0 / 3.0) + 37.0);
 		n = smoothstep(-0.45, 0.45, n) * 2.0 - 1.0;  // soft-edged dabs rather than a mushy gradient
-		ALBEDO = mix(col, n > 0.0 ? hi : lo, abs(n) * PATCHES * grass) * (1.0 + 0.05 * n * grass);
+		ALBEDO = mix(base, n > 0.0 ? hi : lo, abs(n) * PATCHES * grass) * (1.0 + 0.05 * n * grass);
 		if (!photo_on) ALBEDO *= 1.0 + 0.1 * octave(wxz * 2.0) + 0.12 * octave(wxz * 9.0);  // clods, then blades and grit
 	}
 	if (photo_on) {
 		vec3 c = ALBEDO;
 		vec3 n = NORMAL;
 		float r = 1.0;
-		ground_photo(c, n, r, VIEW_MATRIX);
+		vec4 layers = winter ? vec4(0.0, m.w, m.y, grass + m.x + m.z) : vec4(grass, m.x + m.w, m.y, m.z);
+		ground_photo(layers, c, n, r, VIEW_MATRIX);
 		ALBEDO = c;
 		NORMAL = n;
 		ROUGHNESS = 0.75 + 0.25 * r;  // the blades' own gloss, over a whole field, reads as wet
@@ -227,15 +248,14 @@ var petals: CPUParticles3D  # spring: blossom petals floating
 func _init() -> void:
 	terrain_mat.shader = Shader.new()
 	terrain_mat.shader.code = TERRAIN_SHADER
-	var keys := PackedVector3Array()
-	for c: Color in GROUND[Season.SUMMER]:
-		keys.append(Vector3(c.r, c.g, c.b))
-	terrain_mat.set_shader_parameter("key", keys)
 	_set_ground()
 
 
 ## After world._ready made the environment, sun and player.
 func setup() -> void:
+	for p in [["water_level", world.WATER_LEVEL], ["beach_top", world.WATER_LEVEL + world.BEACH], ["snow_line", world.SNOW_LINE],
+			["cliff", world.CLIFF], ["road_range", 2.0 * world.ROAD_FADE]]:
+		terrain_mat.set_shader_parameter(p[0], p[1])
 	env = (world.find_children("", "WorldEnvironment", false, false)[0] as WorldEnvironment).environment
 	sky = env.sky.sky_material
 	sun = world.find_children("", "DirectionalLight3D", false, false)[0]
