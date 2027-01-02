@@ -2,7 +2,8 @@ extends ShaderMaterial
 ## The lakes' surface: Gerstner waves (points circle, so crests sharpen and troughs widen) around the
 ## wind's direction, and foam where they fold the surface over itself: there the Jacobian of the
 ## horizontal displacement, 1 on flat water, falls towards 0. Everything is computed from the resting
-## position in world space, so zones join. gfx.gd sets the wind's strength and moves the waves; seasons.gd
+## position in world space, so zones join. They die down in the shallows, or their troughs and crests would
+## cut the shore into teeth: world.gd's near mesh tells how high the bottom is (CUSTOM0). gfx.gd sets the wind's strength and moves the waves; seasons.gd
 ## the colour, as on the StandardMaterial3D this replaces. WAVES is shared with gfx.gd's mirror pass,
 ## which has to follow the same surface.
 
@@ -16,7 +17,8 @@ const WAVES := """
 uniform vec4 wave[8];  // x, z: direction × 2π / length; y: steepness (height × 2π / length); w: phase
 uniform float rate[8];  // rad/s
 varying vec2 rest;  // world xz of the point at rest
-varying float near;  // 1 close to the camera, 0 where the waves are too small to see (and the far zones' mesh is flat)
+varying float near;  // 1 close to the camera, 0 where the waves are too small to see (and the far zones' mesh is flat), nor by the shore
+varying float edge;  // 0 at the water's edge, 1 where it is no longer see-through
 const int SHAPED = 4;
 
 vec3 gerstner(vec2 p) {  // displacement
@@ -43,10 +45,16 @@ vec4 surface(vec2 p, float ago, float detail) {
 }
 """
 const VERTEX_CODE := """
+const float SHOAL = 1.5;  // m of water under which the waves die down…
+const float LAP = 0.08;  // …to this share of their height at the shore
+const float FILM = 0.15;  // m of water under which it clears
 void vertex() {
 	vec3 at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	rest = at.xz;
 	near = 1.0 - smoothstep(70.0, 190.0, distance(at, CAMERA_POSITION_WORLD));  // < world.NEAR_DIST
+	float depth = at.y - CUSTOM0.x;  // the far zones' mesh doesn't know it, but is past the waves
+	edge = mix(1.0, smoothstep(0.0, FILM, depth), smoothstep(0.0, 0.2, near));
+	near *= mix(LAP, 1.0, smoothstep(0.0, SHOAL, depth));
 	VERTEX += gerstner(rest) * near;  // zones are only moved, not turned
 }
 """
@@ -82,7 +90,7 @@ void fragment() {
 	float white = foam_at(rest, s.w, detail);
 	NORMAL = (VIEW_MATRIX * vec4(n, 0.0)).xyz;
 	ALBEDO = mix(albedo_color.rgb, vec3(0.9), white);
-	ALPHA = mix(albedo_color.a, 0.95, white);
+	ALPHA = mix(albedo_color.a, 0.95, white) * edge;
 	ROUGHNESS = mix(roughness, 0.8, white);
 }
 """

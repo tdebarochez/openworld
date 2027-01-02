@@ -76,7 +76,7 @@ void fragment() {
 #else
 	ALBEDO = c;
 #endif
-	ALPHA = strength * (1.0 - foam_at(rest, s.w, detail)) * (0.06 + 0.84 * pow(1.0 - clamp(dot(up, VIEW), 0.0, 1.0), 3.0));
+	ALPHA = edge * strength * (1.0 - foam_at(rest, s.w, detail)) * (0.06 + 0.84 * pow(1.0 - clamp(dot(up, VIEW), 0.0, 1.0), 3.0));
 }
 """
 
