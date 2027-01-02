@@ -181,6 +181,8 @@ func _elements() -> Dictionary:
 			for k in kinds:
 				if mesh in kinds[k]:
 					name = k
+			if m.has_meta("forest"):
+				name = "arbres"
 			found[name].append(m)
 	return found
 

@@ -61,6 +61,31 @@ func _init() -> void:
 	assert(per_model.min() > 0)  # every variant of every species is used
 	assert(w.rock_transforms(Vector2i(2, -1)) == w.rock_transforms(Vector2i(2, -1)))
 	print("rocks over 25 zones: plains-centred ", rocks_plain, ", hill-centred ", rocks_hill)
+	# Merged forest: every vertex knows its tree (foot and rank) and stands by it; far lighter than the models.
+	var woods: Array = w.zone_trees[w.zone_trees.keys()[0]]
+	for cell in w.zone_trees:
+		if w.zone_trees[cell].filter(func(l): return not l.is_empty()).size() > woods.filter(func(l): return not l.is_empty()).size():
+			woods = w.zone_trees[cell]
+	var feet := []
+	var model_indices := 0
+	for model in woods.size():
+		for t: Transform3D in woods[model]:
+			feet.append(t.origin)
+			for surface in 2:
+				model_indices += w.species[model].surface_get_array_index_len(surface)
+	for level in w.FarLevel.values():
+		var merged: Array = w._merge_trees(woods, w.far_trees[level])
+		var seen := {}
+		for i in merged[Mesh.ARRAY_VERTEX].size():
+			var uv2: Vector2 = merged[Mesh.ARRAY_TEX_UV2][i]
+			var foot: Vector3 = feet[int(uv2.x)]
+			seen[int(uv2.x)] = true
+			assert(merged[Mesh.ARRAY_TEX_UV][i] == Vector2(foot.x, foot.z) and uv2.y == foot.y)
+			assert(merged[Mesh.ARRAY_VERTEX][i].distance_to(foot) < 15.0, "a vertex away from its tree")
+		assert(seen.size() == feet.size(), "trees missing from the merged forest")
+		assert(merged[Mesh.ARRAY_INDEX].size() < model_indices / [8, 20][level], "merged forest too heavy")
+	assert(w._merge_trees([[] as Array[Transform3D]], w.far_trees[0]).is_empty())
+
 	# Flowers: deterministic, each species somewhere within ~1 km, every season has a bloomer.
 	assert(w.flower_transforms(Vector2i(2, -1)) == w.flower_transforms(Vector2i(2, -1)))
 	var per_flower := []

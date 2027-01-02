@@ -224,6 +224,42 @@ void fragment() {
 	ROUGHNESS = 0.9;
 }
 """
+# The merged distant trees of a zone (world._merge_trees: what COLOR, UV and UV2 hold). `tints` has a texel
+# per tree: its leaves' colour, and in alpha 0 = bare, 0.5 = snow on the upward faces, 1 = plain.
+const FOREST_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D tints : filter_nearest;
+uniform vec3 snow : source_color;
+uniform vec2 close_at;  // trees within close_dist of it are left out: drawn as models
+uniform float close_dist = -1.0;
+uniform vec3 backlight = vec3(0.0);  // gfx.gd: light coming through the leaves
+varying float leafy;
+varying float snowy;
+void vertex() {
+	int rank = int(UV2.x + 0.5);
+	vec4 tint = texelFetch(tints, ivec2(rank % TINTS_SIDE, rank / TINTS_SIDE), 0);
+	bool leaf = COLOR.a > 0.5;
+	leafy = leaf ? 1.0 : 0.0;
+	snowy = leaf && tint.a < 0.75 ? 1.0 : 0.0;
+	if (distance(UV, close_at) <= close_dist || (leaf && tint.a < 0.25)) {
+		VERTEX = vec3(UV.x, UV2.y, UV.y);  // no area: nothing drawn, no shadow
+	}
+	if (leaf) COLOR.rgb *= tint.rgb;
+	if (!OUTPUT_IS_SRGB) {
+		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / 1.055), vec3(2.4)), COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));
+	}
+}
+void fragment() {
+	vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));  // flat faces, as on the trees close by
+	NORMAL = dot(n, VIEW) < 0.0 ? -n : n;
+	float up = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
+	ALBEDO = mix(COLOR.rgb, snow, snowy * 0.8 * smoothstep(-0.2, 0.6, up));  // steeper than the boughs they stand for: white sooner
+	BACKLIGHT = backlight * leafy * (1.0 - snowy);
+	ROUGHNESS = 0.9;
+}
+"""
+const TINTS_SIDE := 64  # texels per row
 
 var world  # world.gd, set before any zone is attached
 var season := Season.SUMMER
@@ -237,6 +273,8 @@ var env: Environment
 var sky  # world.SkyMaterial: ProceduralSkyMaterial's colour properties, set dynamically
 var sun: DirectionalLight3D
 var base := {}  # summer light values
+var forest_shader := Shader.new()  # FOREST_SHADER
+var forest_backlight := Color.BLACK
 var flower_mats := []  # per flower kind: its original material per surface
 var hidden_mat := StandardMaterial3D.new()  # alpha-scissored away, shadows included
 var light := {}  # this season's noon light (keys of base); daynight.gd applies it for the hour
@@ -248,6 +286,7 @@ var petals: CPUParticles3D  # spring: blossom petals floating
 func _init() -> void:
 	terrain_mat.shader = Shader.new()
 	terrain_mat.shader.code = TERRAIN_SHADER
+	forest_shader.code = FOREST_SHADER.replace("TINTS_SIDE", str(TINTS_SIDE))
 	_set_ground()
 
 
@@ -329,6 +368,8 @@ func set_season(s: Season) -> void:
 			for key in ["trees", "bushes"]:
 				if mmi.has_meta(key):
 					_recolour(mmi.multimesh, mmi.get_meta(key), zone.position)
+			if mmi.has_meta("forest"):
+				tint_forest(mmi, zone.position)
 	var l: Dictionary = LIGHT[s]
 	light = {"sun": base.sun * l.sun, "energy": base.energy * l.energy, "haze": base.haze.lerp(l.haze, l.mix),
 		"top": base.top.lerp(l.haze, l.mix * 0.5), "fog": base.fog * l.fog,
@@ -376,6 +417,46 @@ func leaf_color(kind: int, p: Vector3) -> Color:
 		Season.SPRING:
 			c = BLOSSOM[pick % 2] if pick % 4 == 0 else FRESH_LEAVES
 	return Color(c.r * tint.g, c.g * tint.g, c.b * tint.g)  # tint.g = per-tree brightness
+
+
+## One per zone: each has its own trees' colours.
+func forest_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = forest_shader
+	mat.set_shader_parameter("snow", colour("snow"))
+	mat.set_shader_parameter("backlight", forest_backlight)
+	return mat
+
+
+func set_forest_backlight(c: Color) -> void:
+	forest_backlight = c
+	for zone: Node3D in world.zones.values():
+		for node in zone.get_children():
+			if node.has_meta("forest"):
+				node.mesh.surface_get_material(0).set_shader_parameter("backlight", c)
+
+
+## Gives a zone's merged trees (world._merge_trees) this season's colours, those of the same trees close by.
+func tint_forest(forest: MeshInstance3D, origin: Vector3) -> void:
+	var texels := PackedByteArray()
+	var trees: Array = forest.get_meta("forest")
+	for model in trees.size():
+		var kind: int = model / world.TREE_VARIANTS
+		var conifer: bool = kind == world.TreeKind.CONIFER
+		var own := summer_leaves(model) if season == Season.SUMMER or conifer else Color.WHITE
+		for t: Transform3D in trees[model]:
+			var c := leaf_color(kind, origin + t.origin) * own
+			texels.append_array([roundi(minf(c.r, 1.0) * 255.0), roundi(minf(c.g, 1.0) * 255.0), roundi(minf(c.b, 1.0) * 255.0),
+				128 if conifer and season == Season.WINTER else roundi(c.a * 255.0)])
+	var rows := ceili(texels.size() / 4.0 / TINTS_SIDE)
+	texels.resize(rows * TINTS_SIDE * 4)
+	(forest.mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("tints",
+		ImageTexture.create_from_image(Image.create_from_data(TINTS_SIDE, rows, false, Image.FORMAT_RGBA8, texels)))
+
+
+## The leaves' own colour in summer. Zones are attached before setup() lists them in leaf_albedo.
+func summer_leaves(model: int) -> Color:
+	return leaf_albedo[model] if leaf_albedo else (world.species[model].surface_get_material(1) as StandardMaterial3D).albedo_color
 
 
 ## TreeKind whose seasons a tree or bush model follows (world.BUSH_LEAVES for bushes).
