@@ -61,38 +61,52 @@ func _run() -> void:
 			await process_frame
 			assert(seen[o[0]].call() == v, "%s %s: no effect" % [o[0], v])
 
-	# Branches: another mesh on every tree, dense ones only in the zones by the player; the birds perch on the new crowns.
-	var levels := func() -> Array:  # [levels of the trees by the player, of those beyond]
+	# Branches: another mesh on the trees close by, dense ones only right by the player; the birds perch on the
+	# new crowns. Each tree is either a model (within CLOSE_DIST) or left to its zone's merged forest.
+	var levels := func() -> Array:  # [levels of the trees by the player, of those farther out]
 		var found := [{}, {}]
 		var count := 0
+		var expected := 0
 		for cell: Vector2i in w.zones:
+			var origin: Vector3 = w.zones[cell].position
+			var away := func(t: Transform3D) -> float:
+				return Vector2(origin.x + t.origin.x - w._close_at.x, origin.z + t.origin.z - w._close_at.z).length()
+			for list: Array in w.zone_trees[cell]:
+				expected += list.filter(func(t): return away.call(t) <= w.CLOSE_DIST).size()
 			for mmi in w.zones[cell].get_children():
+				if mmi.has_meta("forest"):
+					var mat: ShaderMaterial = mmi.mesh.surface_get_material(0)
+					assert(mat.get_shader_parameter("backlight") == (g.BACKLIGHT if g.on.sss else Color.BLACK))
+					var reach: float = mat.get_shader_parameter("close_dist")
+					assert(reach == (w.CLOSE_DIST if w.dist_to_cell(w._close_at, cell) <= w.CLOSE_DIST else -1.0))
+					var at: Vector2 = mat.get_shader_parameter("close_at")
+					assert(reach < 0.0 or at.is_equal_approx(Vector2(w._close_at.x - origin.x, w._close_at.z - origin.z)), "drawn twice or not at all")
 				if mmi.has_meta("trees"):
 					var trees: Array = mmi.get_meta("trees")
 					assert(w.tree_model(mmi.multimesh.mesh) >= 0 and mmi.multimesh.instance_count == trees.size())
 					count += trees.size()
 					for tree: Transform3D in trees:
-						var d: Vector3 = mmi.global_position + tree.origin - w.player.global_position
+						assert(away.call(tree) <= w.CLOSE_DIST)
 						for l in 3:
 							if mmi.multimesh.mesh in w.tree_levels[l]:
-								found[0 if Vector2(d.x, d.z).length() <= w.DENSE_DIST else 1][l] = true
-		return found.map(func(f): return f.keys()) + [count]
-	assert(m.branches.selected == 1 and levels.call()[1] == [1])
+								found[0 if away.call(tree) <= w.DENSE_DIST else 1][l] = true
+		assert(count == expected, "%d trees shown as models, not %d" % [count, expected])
+		return found.map(func(f): return f.keys())
 	w.player.set_physics_process(false)
 	var stood: Vector3 = w.player.global_position
-	for cell: Vector2i in w.zones:  # beside a tree
+	for cell: Vector2i in w.zones:  # in the woods
 		for list: Array in w.zone_trees[cell]:
 			if not list.is_empty() and w.built[cell][1] == w.Detail.FULL:
 				w.player.global_position = w.zones[cell].position + list[0].origin
-	var planted: int = levels.call()[2]
+	w._update_close()
+	assert(m.branches.selected == 1 and levels.call() == [[1], [1]])
 	for case in [[2, [2], [1]], [0, [0], [0]], [2, [2], [1]], [1, [1], [1]]]:
 		m.branches.item_selected.emit(case[0])
-		assert(levels.call() == [case[1], case[2], planted], "branches %d: %s" % [case[0], levels.call()])
-	assert(w.dense_cells.is_empty())
+		assert(levels.call() == [case[1], case[2]], "branches %d: %s" % [case[0], levels.call()])
 	m.branches.item_selected.emit(2)
 	w.player.global_position = stood  # they follow the player
-	w._update_dense()
-	assert(levels.call()[0] in [[2], []] and levels.call()[1] == [1] and levels.call()[2] == planted, "dense branches stay behind")
+	w._update_close()
+	assert(levels.call()[0] in [[2], []] and levels.call()[1] in [[1], []], "dense branches stay behind")
 	m.branches.item_selected.emit(1)
 	w.player.set_physics_process(true)
 	var winter_mat: Material = w.seasons.snowy_mats[0]

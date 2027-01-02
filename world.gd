@@ -126,8 +126,9 @@ void fragment() {
 # threshold, so walking along it doesn't thrash.
 enum Detail { FULL, LIGHT, COARSE }
 const NEAR_DIST := 250.0
-const DENSE_DIST := 60.0  # m within which trees may have dense branches (TreeLevel)
-const DENSE_STEP := 8.0  # m the player walks before they are dealt out again
+const CLOSE_DIST := 80.0  # m within which trees are models of their own; the others are merged, one mesh per zone (_merge_trees)
+const DENSE_DIST := 60.0  # m within which they may have dense branches (TreeLevel)
+const CLOSE_STEP := 8.0  # m the player walks before they are dealt out again
 const COARSE_DIST := 1000.0
 const COARSE_RES := 4  # m between coarse terrain vertices (= map pixel size)
 const SKIRT := 4.0  # m the coarse zone's edges hang down
@@ -279,6 +280,7 @@ signal tree_level_changed  # other crowns: birds.gd perches on them
 
 enum TreeKind { CONIFER, OAK, BIRCH }
 enum TreeLevel { SIMPLE, NORMAL, DENSE }  # how far the branches fork
+enum FarLevel { FAR, SPECK }  # models of the merged trees: SPECK in coarse zones (tools/make_trees.py FAR)
 enum BushKind { HAZEL, HOLLY, BRAMBLE }
 # Seasons treat each BushKind like this TreeKind: hazel bare in winter, holly evergreen with snow,
 # bramble keeping the odd dead leaf.
@@ -315,8 +317,9 @@ var mist_mat := ShaderMaterial.new()  # its uniforms: daynight.gd sets them ever
 var species: Array[Mesh] = []  # indexed by kind * TREE_VARIANTS + variant
 var tree_levels: Array = [[], species, []]  # the same trees by TreeLevel, sharing species' materials (tools/make_trees.py LEVELS)
 var tree_level := TreeLevel.NORMAL  # gfx.gd's "Branches des arbres"; see _plant_trees
-var dense_cells := {}  # Vector2i -> true: zones with some trees shown with dense branches
-var _dense_at := Vector3.INF  # where the player was when _update_dense last dealt them out
+var far_trees: Array = [[], []]  # per FarLevel, per model: its mesh arrays, bark and leaves in one (_far_arrays)
+var close_cells := {}  # Vector2i -> true: zones with some trees within CLOSE_DIST, shown as models
+var _close_at := Vector3.ZERO  # where the player was when the trees close by were last dealt out (_update_close)
 var bush_meshes: Array[Mesh] = []  # indexed by kind * BUSH_VARIANTS + variant
 var trunk_shape := CylinderShape3D.new()
 var rock_meshes: Array[Mesh] = []
@@ -422,6 +425,8 @@ func _init() -> void:
 				for s in m.get_surface_count():
 					other.surface_set_material(s, m.surface_get_material(s))
 				tree_levels[level[0]].append(other)
+			for level: FarLevel in FarLevel.values():
+				far_trees[level].append(_far_arrays(_load_mesh("res://assets/trees/%s_%d_%s.glb" % [file, v, ["far", "speck"][level]])))
 	for file in ["hazel", "holly", "bramble"]:  # BushKind order
 		for v in BUSH_VARIANTS:
 			bush_meshes.append(_tintable_leaves(_load_mesh("res://assets/bushes/%s_%d.glb" % [file, v])))
@@ -1928,7 +1933,7 @@ func _process(_delta: float) -> void:
 	var tris := get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)
 	fps.text = "%d FPS · %.1f ms · %.2f M polygones" % [f, 1000.0 / maxf(f, 1.0), tris / 1e6]
 	_update_place()
-	_update_dense()
+	_update_close()
 	if is_instance_valid(veil) and veil.modulate.a == 1.0 and (Time.get_ticks_msec() > VEIL_MAX_WAIT * 1000.0 \
 			or jobs.is_empty() and missing_cells_near(player.global_position).is_empty()):
 		veil.modulate.a = 0.999  # started: not again next frame
@@ -2079,7 +2084,8 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 	var flw := flower_transforms(cell, mask) if full else []
 	for k in flw.size():
 		flw[k].append_array(lay.flowers[k])  # village beds share the wild flowers' MultiMesh
-	return {"cell": cell, "density": dens, "detail": detail, "arrays": arrays, "heights": heights, "min_h": min_h, "lows": lows, "trees": trees,
+	var merged := _merge_trees(trees, far_trees[FarLevel.SPECK if detail == Detail.COARSE else FarLevel.FAR])
+	return {"cell": cell, "merged": merged, "density": dens, "detail": detail, "arrays": arrays, "heights": heights, "min_h": min_h, "lows": lows, "trees": trees,
 		"rocks": rocks, "flowers": flw, "houses": lay.houses, "cabins": lay.cabins,
 		"bushes": bushes, "landmarks": lay.landmarks, "features": lay.features,
 		"lamps": lay.lamps if full else ([] as Array[Transform3D]), "props": lay.props if full else [],
@@ -2155,6 +2161,15 @@ func _attach_zone(d: Dictionary) -> void:
 			tcs.shape = trunk_shape
 			tcs.position = t.origin + Vector3.UP
 			body.add_child(tcs)
+
+	if d.merged:
+		var forest := MeshInstance3D.new()
+		forest.mesh = ArrayMesh.new()
+		forest.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d.merged)
+		forest.mesh.surface_set_material(0, seasons.forest_material())
+		forest.set_meta("forest", all_trees)  # seasons.gd colours them from these
+		seasons.tint_forest(forest, zone.position)
+		zone.add_child(forest)
 
 	var all_bushes: Array = d.bushes  # no collision: the player walks through them
 	for model in all_bushes.size():
@@ -2371,38 +2386,44 @@ func set_tree_level(level: TreeLevel) -> void:
 	if level == tree_level:
 		return
 	tree_level = level
-	for cell: Vector2i in dense_cells.keys():
+	for cell: Vector2i in close_cells.keys():
 		_plant_trees(cell)
-	for zone: Node3D in zones.values():
-		for mmi in zone.get_children():
-			if mmi.has_meta("trees"):
-				mmi.multimesh.mesh = tree_levels[mini(level, TreeLevel.NORMAL)][tree_model(mmi.multimesh.mesh)]
-	_dense_at = Vector3.INF
-	_update_dense()
 	tree_level_changed.emit()
 
 
-## (Re)makes the trees of a zone: one MultiMesh per model, and with TreeLevel.DENSE another for those within
-## DENSE_DIST of the player, the only ones with dense branches.
+## (Re)makes the trees of a zone that stand within CLOSE_DIST of `_close_at`, one MultiMesh per model and
+## level; the forest's shader leaves the same ones out of the zone's merged trees.
 func _plant_trees(cell: Vector2i) -> void:
 	var zone: Node3D = zones[cell]
-	for mmi in zone.get_children():
-		if mmi.has_meta("trees"):
-			mmi.free()
-	dense_cells.erase(cell)
-	var at := player.global_position - zone.position if player else Vector3.INF
+	var forest: MeshInstance3D = null
+	for node in zone.get_children():
+		if node.has_meta("trees"):
+			node.free()
+		elif node.has_meta("forest"):
+			forest = node
+	if not forest:
+		return
+	var at := Vector2(_close_at.x - zone.position.x, _close_at.z - zone.position.z)
+	var near := dist_to_cell(_close_at, cell) <= CLOSE_DIST
+	var mat: ShaderMaterial = forest.mesh.surface_get_material(0)
+	mat.set_shader_parameter("close_at", at)
+	mat.set_shader_parameter("close_dist", CLOSE_DIST if near else -1.0)
+	close_cells.erase(cell)
+	if not near:
+		return
+	close_cells[cell] = true
 	for model in zone_trees[cell].size():
-		var all: Array[Transform3D] = zone_trees[cell][model]
-		var by_level := {mini(tree_level, TreeLevel.NORMAL): all}
-		if tree_level == TreeLevel.DENSE:
-			var close := func(t: Transform3D) -> bool: return Vector2(t.origin.x - at.x, t.origin.z - at.z).length() <= DENSE_DIST
-			by_level = {TreeLevel.DENSE: all.filter(close), TreeLevel.NORMAL: all.filter(func(t): return not close.call(t))}
+		var by_level := {}
+		for t: Transform3D in zone_trees[cell][model]:
+			var d := at.distance_to(Vector2(t.origin.x, t.origin.z))
+			if d > CLOSE_DIST:
+				continue
+			var level := mini(tree_level, TreeLevel.NORMAL) if d > DENSE_DIST else tree_level
+			if not by_level.has(level):
+				by_level[level] = [] as Array[Transform3D]
+			by_level[level].append(t)
 		for level: int in by_level:
 			var trees: Array[Transform3D] = by_level[level]
-			if trees.is_empty():
-				continue
-			if level == TreeLevel.DENSE:
-				dense_cells[cell] = true
 			var tints := PackedColorArray()
 			for t in trees:
 				tints.append(seasons.leaf_color(model / TREE_VARIANTS, zone.position + t.origin))
@@ -2411,20 +2432,77 @@ func _plant_trees(cell: Vector2i) -> void:
 			zone.add_child(mmi)
 
 
-## Dense branches follow the player, every DENSE_STEP m.
-func _update_dense() -> void:
+## The trees shown as models follow the player, every CLOSE_STEP m.
+func _update_close() -> void:
 	var p := player.global_position
-	if tree_level != TreeLevel.DENSE or Vector2(p.x - _dense_at.x, p.z - _dense_at.z).length() < DENSE_STEP:
+	if Vector2(p.x - _close_at.x, p.z - _close_at.z).length() < CLOSE_STEP:
 		return
-	_dense_at = p
-	var cells := dense_cells.duplicate()
+	_close_at = p
+	var cells := close_cells.duplicate()
 	for x in range(-1, 2):
 		for z in range(-1, 2):
 			var cell := cell_of(p) + Vector2i(x, z)
-			if zones.has(cell) and dist_to_cell(p, cell) <= DENSE_DIST:
+			if zones.has(cell) and dist_to_cell(p, cell) <= CLOSE_DIST:
 				cells[cell] = true
 	for cell: Vector2i in cells:
 		_plant_trees(cell)
+
+
+## A distant tree's bark and leaves as one surface: [vertices, normals, colours, indices]. Colour: the baked
+## shading, times the bark's colour where alpha is 0; the leaves' colour comes per tree (seasons.gd FOREST_SHADER).
+func _far_arrays(mesh: ArrayMesh) -> Array:
+	var out := [PackedVector3Array(), PackedVector3Array(), PackedColorArray(), PackedInt32Array()]
+	for s in mesh.get_surface_count():
+		var a := mesh.surface_get_arrays(s)
+		var bark: Color = mesh.surface_get_material(s).albedo_color if s == 0 else Color.WHITE
+		for i: int in a[Mesh.ARRAY_INDEX]:
+			out[3].append(out[0].size() + i)
+		out[0].append_array(a[Mesh.ARRAY_VERTEX])
+		out[1].append_array(a[Mesh.ARRAY_NORMAL])
+		for c: Color in a[Mesh.ARRAY_COLOR]:
+			out[2].append(Color(c.r * bark.r, c.g * bark.g, c.b * bark.b, float(s)))
+	return out
+
+
+## All the trees of a zone as one surface (thread-safe), from the arrays of one FarLevel; [] without trees.
+## UV: the foot of the vertex's tree (x, z); UV2: its rank among the zone's trees, then the foot's y.
+func _merge_trees(trees: Array, models: Array) -> Array:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var feet := PackedVector2Array()
+	var ranks := PackedVector2Array()
+	var idx := PackedInt32Array()
+	var foot := PackedVector2Array()
+	var rank := PackedVector2Array()
+	var n := 0
+	for model in trees.size():
+		var part: Array = models[model]
+		foot.resize(part[0].size())
+		rank.resize(part[0].size())
+		for t: Transform3D in trees[model]:
+			var base := verts.size()
+			for i: int in part[3]:
+				idx.append(base + i)
+			verts.append_array(t * (part[0] as PackedVector3Array))
+			normals.append_array(Transform3D(t.basis.orthonormalized(), Vector3.ZERO) * (part[1] as PackedVector3Array))
+			colors.append_array(part[2])
+			foot.fill(Vector2(t.origin.x, t.origin.z))
+			feet.append_array(foot)
+			rank.fill(Vector2(n, t.origin.y))
+			ranks.append_array(rank)
+			n += 1
+	if n == 0:
+		return []
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = feet
+	arrays[Mesh.ARRAY_TEX_UV2] = ranks
+	arrays[Mesh.ARRAY_INDEX] = idx
+	return arrays
 
 
 ## Slight per-tree leaf colour shift: brightness ±15 %, yellower or bluer. Deterministic from position.

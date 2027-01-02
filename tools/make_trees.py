@@ -4,7 +4,8 @@ Run:  /Applications/Blender.app/Contents/MacOS/Blender --background --python too
 Then: godot --headless --path . --import
 
 Writes assets/trees/<species>_<n><level>.glb, a LEVELS suffix per choice of the "Branches des arbres"
-graphics option (none for the normal one): same skeleton, one forking less or more. Each model is one mesh with two materials (bark, leaves),
+graphics option (none for the normal one): same skeleton, one forking less or more; then a FAR suffix per model of the
+distant forests, which world.gd merges into one mesh per zone (far_tree). Each model is one mesh with two materials (bark, leaves),
 trunk base at the origin, Y up after export, soft occlusion and a base-to-top gradient baked as
 vertex colour (bake_shade, also used by the other make_*.py). Seeded, so re-running gives the same models.
 The branches are fractals: one rule (branch) applied to its own shoots, down to the twigs that bear the
@@ -192,11 +193,15 @@ def leaf_ball(bm, centre, radius, squash, rng):
 
 
 def broadleaf(bm, rng, p):
-    """Oak and birch: a small ball of leaves at the tip of every last shoot."""
+    """Oak and birch: a small ball of leaves at the tip of every last shoot. Returns branch's paths."""
+    out = []
     for i, (lean, height) in enumerate(p["stems"]):
-        for depth, path in branch(bm, rng, p, Vector((0, 0, 0)), Vector(lean), height, p["r"], seed=1 + i):
+        paths = branch(bm, rng, p, Vector((0, 0, 0)), Vector(lean), height, p["r"], seed=1 + i)
+        out += paths
+        for depth, path in paths:
             if depth == len(p["shoots"]) or depth == 0 and p["taper"]:  # the leader ends in leaves too
                 leaf_ball(bm, path[-1], rng.uniform(*p["leaf"]), p["squash"], rng)
+    return out
 
 
 def needles(bm, path, width, sag):
@@ -211,8 +216,10 @@ def needles(bm, path, width, sag):
 
 
 def conifer(bm, rng, p):
-    """Straight trunk, boughs shorter and shorter towards the top, each a flat copy of the tree."""
-    for depth, path in branch(bm, rng, p, Vector((0, 0, 0)), Vector((p["lean"], 0, 1)), p["height"], p["r"]):
+    """Straight trunk, boughs shorter and shorter towards the top, each a flat copy of the tree. Returns
+    branch's paths."""
+    paths = branch(bm, rng, p, Vector((0, 0, 0)), Vector((p["lean"], 0, 1)), p["height"], p["r"])
+    for depth, path in paths:
         reach = (path[-1] - path[0]).length
         if depth > 0:
             needles(bm, path, reach * p["blade"][depth - 1], reach * p["sag"])
@@ -221,6 +228,82 @@ def conifer(bm, rng, p):
             for i in range(3):
                 a = math.tau * i / 3
                 needles(bm, [top - Vector((0, 0, 0.35)), top + Vector((math.cos(a) * 0.02, math.sin(a) * 0.02, 0.35))], 0.2, 0.25)
+    return paths
+
+
+def far_tree(fn, balls, tiers):
+    """Builder of the distant version of the trees `fn` makes: about a hundred triangles or less, with the
+    outline of the full tree, which is built aside from the same numbers and measured. Its leaves become
+    `balls` lumps per stem (oak, birch) or `tiers` stacked cones (conifer); its first two orders of
+    branches stay, as single triangles past the first: bare in winter, they are all there is to see."""
+    def make(bm, rng, p):
+        full = bmesh.new()
+        paths = fn(full, rng, p)
+        needle_tips = [v.co.copy() for v in full.verts if v.link_faces and v.link_faces[0].material_index == LEAVES]
+        full.free()
+        rng = random.Random(len(paths))
+        stems = []
+        for depth, path in paths:
+            if depth == 0:
+                stems.append((path, []))
+            stems[-1][1].append((depth, path))
+        for trunk, own in stems:
+            ends = [trunk[0], trunk[len(trunk) // 2], trunk[-1]] if balls > 1 else [trunk[0], trunk[-1]]
+            thin = 0.35 if p["taper"] else 0.7
+            tube(bm, ends, lerp_radii(p["r"], p["r"] * thin, len(ends)), 4 if balls > 1 else 3, bumpy=0.0)
+            if "leaf" not in p:
+                continue
+            for depth, path in own:
+                if depth == 1 or depth == 2 and balls > 1:
+                    limb(bm, path, p["r"] * (0.55 if p["taper"] == 0 else 0.3) * (0.5 if depth == 2 else 1))
+            tips = [path[-1] for depth, path in own if depth == len(p["shoots"]) or depth == 0 and p["taper"]]
+            if p["taper"]:  # shoots all along the stem: from the bottom to the top
+                tips.sort(key=lambda v: v.z)
+            for i in range(balls):
+                group = tips[i * len(tips) // balls:(i + 1) * len(tips) // balls]
+                lump(bm, group, sum(p["leaf"]) / 2, p["squash"], rng)
+        if "leaf" not in p:
+            skirts(bm, needle_tips, stems[0][0], tiers, rng)
+        for f in bm.faces:
+            f.smooth = True  # shared vertices: a third of the weight; world.gd's shader facets them again
+    return make
+
+
+def limb(bm, path, r):
+    """A branch as one upright triangle."""
+    f = bm.faces.new([bm.verts.new(v) for v in (path[0] + Vector((0, 0, r)), path[0] - Vector((0, 0, r)), path[-1])])
+    f.material_index = BARK
+
+
+def lump(bm, tips, leaf, squash, rng):
+    """One jittered icosahedron round the leaf balls (`leaf` m in radius) at `tips`."""
+    lo, hi = (Vector(f(t[k] for t in tips) for k in range(3)) for f in (min, max))
+    half = (hi - lo) / 2 * 0.9 + Vector((leaf, leaf, leaf * squash))
+    centre = (lo + hi) / 2
+    res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0, matrix=Matrix.Translation(centre) @ Matrix.Diagonal((*half, 1))
+                                     @ Matrix.Rotation(rng.uniform(0, math.tau), 4, "Z"))
+    for v in res["verts"]:
+        v.co += (v.co - centre) * rng.uniform(-0.15, 0.1)
+    for f in {f for v in res["verts"] for f in v.link_faces}:
+        f.material_index = LEAVES
+
+
+def skirts(bm, tips, trunk, tiers, rng, sides=8):
+    """Open cones one above the other, each as wide as the needles (`tips`) at its height, its rim a star."""
+    low, top = min(v.z for v in tips), max(v.z for v in tips)
+    for i in range(tiers):
+        z0, z1 = (low + (top - low) * (k / tiers) ** 0.85 for k in (i, i + 1))
+        axis = trunk[0].lerp(trunk[-1], min((z0 + z1) / 2 / trunk[-1].z, 1))
+        reach = sorted((v.xy - axis.xy).length for v in tips if z0 <= v.z <= z1)
+        r = reach[int(len(reach) * 0.75)]
+        peak = bm.verts.new((axis.x, axis.y, top if i == tiers - 1 else min(z1 + (z1 - z0) * 0.5, top)))
+        turn = rng.uniform(0, math.tau)
+        ring = []
+        for k in range(sides):
+            a, far = turn + math.tau * k / sides, r * rng.uniform(0.9, 1.1) * (0.7 if k % 2 else 1.2)
+            ring.append(bm.verts.new((axis.x + far * math.cos(a), axis.y + far * math.sin(a), z0 + rng.uniform(0, 0.15) * (z1 - z0))))
+        for k in range(sides):
+            bm.faces.new((ring[k], ring[(k + 1) % sides], peak)).material_index = LEAVES
 
 
 # The fractal rule of each species (see branch); the variants below change some of it. `tube`: sides and
@@ -264,6 +347,9 @@ SPECIES = {
 
 # What each level changes: how many forkings more, the leaves' size (they fill the same crown), the needles' width.
 LEVELS = {"_simple": (-1, 1.65, 1.8), "": (0, 1.0, 1.0), "_dense": (1, 0.68, 0.7)}
+
+# Distant forests: suffix -> (lumps of leaves per oak or birch, cones per conifer). "_speck": a kilometre away.
+FAR = {"_far": (4, 5), "_speck": (1, 2)}
 
 
 def at_level(p, level):
@@ -314,3 +400,6 @@ if __name__ == "__main__":  # tools/make_bushes.py imports the helpers above
         for i, params in enumerate(variants):
             for level in LEVELS:
                 build(f"{species}_{i}{level}", fn, at_level(params, level), 10 * (s + 1) + i, bark, leaves)
+            for suffix, (balls, tiers) in FAR.items():
+                balls = max(balls // len(params.get("stems", "1")), 1)
+                build(f"{species}_{i}{suffix}", far_tree(fn, balls, tiers), at_level(params, ""), 10 * (s + 1) + i, bark, leaves)

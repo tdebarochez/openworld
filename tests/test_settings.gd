@@ -20,10 +20,9 @@ func _initialize() -> void:
 
 func _tree_count() -> int:
 	var n := 0
-	for zone in w.zones.values():
-		for c in zone.get_children():
-			if c.has_meta("trees"):
-				n += c.multimesh.instance_count
+	for cell in w.zones:
+		for list in w.zone_trees[cell]:
+			n += list.size()
 	return n
 
 

@@ -254,6 +254,7 @@ func apply() -> void:
 		mat.backlight = BACKLIGHT
 		mat.subsurf_scatter_enabled = on.sss and not compat
 		mat.subsurf_scatter_strength = 0.25
+	world.seasons.set_forest_backlight(BACKLIGHT if on.sss else Color.BLACK)
 	for key in ["noise", "normal", "roughness"]:
 		world.terrain_mat.set_shader_parameter(key + "_on", on[key])
 	world.water_mat.normal_enabled = on.normal

@@ -143,7 +143,10 @@ func _check():
 		assert((birds.chirps == before) == (season == S.WINTER), "bird calls in season %d" % season)
 
 	# Rewritten buffers keep each tree's transform (3x4 row-major layout).
-	var t0: Transform3D = w.zones.values()[0].get_children().filter(func(n): return n.has_meta("trees"))[0].get_meta("trees")[0]
+	var shown := []
+	for zone in w.zones.values():
+		shown += zone.get_children().filter(func(n): return n.has_meta("trees"))
+	var t0: Transform3D = shown[0].get_meta("trees")[0]
 	var b: PackedFloat32Array = trees[0].mm.buffer
 	var back := Transform3D(Vector3(b[0], b[4], b[8]), Vector3(b[1], b[5], b[9]), Vector3(b[2], b[6], b[10]), Vector3(b[3], b[7], b[11]))
 	assert(back.is_equal_approx(t0), "transform mangled: %s vs %s" % [back, t0])
@@ -155,11 +158,19 @@ func _check():
 	s.set_season(S.WINTER)
 	var found := false
 	for mmi in w.zones[far].get_children():
-		if mmi.has_meta("trees"):
-			var kind: int = w.species.find(mmi.multimesh.mesh) / w.TREE_VARIANTS
-			var p: Vector3 = w.zones[far].position + mmi.get_meta("trees")[0].origin
-			assert(_colour(mmi.multimesh, 0).is_equal_approx(s.leaf_color(kind, p)))
-			found = true
+		assert(not mmi.has_meta("trees"), "a distant tree shown as a model")
+		if mmi.has_meta("forest"):  # merged trees: a texel each, in order
+			var tints: Image = mmi.mesh.surface_get_material(0).get_shader_parameter("tints").get_image()
+			var rank := 0
+			for model in mmi.get_meta("forest").size():
+				for t: Transform3D in mmi.get_meta("forest")[model]:
+					var kind: int = model / w.TREE_VARIANTS
+					var c: Color = s.leaf_color(kind, w.zones[far].position + t.origin)
+					var texel := tints.get_pixel(rank % s.TINTS_SIDE, rank / s.TINTS_SIDE)
+					assert(absf(texel.a - (0.5 if kind == w.TreeKind.CONIFER else c.a)) < 0.01, "bare, snowy or neither")
+					assert(kind == w.TreeKind.CONIFER or absf(texel.g - c.g) < 0.01)
+					rank += 1
+			found = rank > 0
 	assert(found, "no trees in the far zone")
 	s.set_season(S.SUMMER)
 	return true
