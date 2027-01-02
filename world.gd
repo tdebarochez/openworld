@@ -47,6 +47,8 @@ const RIVER_CURVE := 7e-5  # per m²: how fast that slope may change, for _dist(
 const RIVER_FAR := (RIVER_HALF * (1.0 + RIVER_WIDER) + BEND_BAR + (RIVER_TOP + RIVER_BLEND) / RIVER_BANK) * RIVER_SLOPE  # field value past which no valley reaches
 const TREE_LINE := 40.0  # m: no trees or bushes above; only conifers above 70 % of it
 const SNOW_LINE := 44.0  # m: peak ground (snow) above
+const BEACH := 1.5  # m above the water: sand below
+const CLIFF := 0.8  # normal's y: steeper ground is rock
 const VIEW_DIST := 200.0  # default view distance: zones closer than this get generated; fog is fully opaque here
 # P / O step the view distance and the density (multiplier of tree/rock/flower attempts) up,
 # Shift+P / Shift+O down, wrapping around at both ends.
@@ -256,6 +258,8 @@ const NAME_CONS := ["r", "s", "l", "n", "v", "t", "rn", "ss", "ch", "nt", "rb", 
 const NAME_END := ["ac", "an", "ans", "ens", "ès", "ieu", "oux", "ols", "ade", "ière", "ille", "az", "oz", "ey", "in", "on", "ay", "eil", "ence", "ette"]
 const SAINTS := ["Martin", "Jory", "Brice", "Aubin", "Amans", "Géraud", "Fiacre", "Loup", "Vincent", "Agrève", "Privat", "Ours", "Hilaire", "Côme", "Julien", "Didier", "Romain", "Bonnet"]
 const ROAD_HALF := 2.0  # road half-width, metres
+const ROAD_FADE := 3.0  # m either side of a road's edge where the terrain mesh tells how far it is (≤ the clearing along it)
+const SQUARE_R := 7.0  # m: a village's dirt square
 const ROAD_LINKS := 2  # each village gets a road to its nearest villages…
 const ROAD_MAX := 900.0  # …within this distance
 const ROAD_BRIDGES := 4  # most bridges on one road
@@ -296,8 +300,8 @@ var rivers := FastNoiseLite.new()  # its zero line is where the rivers run (_riv
 var erosion := preload("res://erosion.gd").new()  # ravines in the mountains, part of height()
 var ways := preload("res://roads.gd").new()  # finds the roads' ways
 var seasons := preload("res://seasons.gd").new()
-var terrain_mat: ShaderMaterial = seasons.terrain_mat  # recolours the vertex colours per season
-var ground: Array = seasons.GROUND[seasons.Season.SUMMER]  # sand, rock, peak, grass, road: baked into the terrain
+var terrain_mat: ShaderMaterial = seasons.terrain_mat  # colours the ground per season
+var ground: Array = seasons.GROUND[seasons.Season.SUMMER]  # sand, rock, peak, grass, road: the map, and the terrain in summer
 var road_color: Color = ground[4]  # dirt; seasons.gd recolours it (5th ground key)
 var lamp_color := seasons.colour("lamp")
 var daynight  # daynight.gd, made in _ready
@@ -1539,13 +1543,17 @@ func _highest_flat(inner: Rect2, rng: RandomNumberGenerator, roads: Array, kind:
 
 
 ## Everything man-made touching zone `cell`: the roads/houses mask (per terrain vertex: FREE, CLEAR,
-## ROAD), the zone's houses per kind (zone-local transforms) and the houses near it. Thread-safe.
+## ROAD), how far each vertex is past the edge of the nearest road or village square (m, < 0 on it, at most
+## ROAD_FADE), the zone's houses per kind (zone-local transforms) and the houses near it. Thread-safe.
 func layout(cell: Vector2i) -> Dictionary:
 	var n := ZONE_SIZE + 1
 	var half := ZONE_SIZE / 2.0
 	var origin := Vector2(cell) * ZONE_SIZE
 	var mask := PackedByteArray()
 	mask.resize(n * n)
+	var edge := PackedFloat32Array()
+	edge.resize(n * n)
+	edge.fill(ROAD_FADE)
 	var houses := []
 	for k in HOUSE_KINDS:
 		houses.append([] as Array[Transform3D])
@@ -1587,7 +1595,7 @@ func layout(cell: Vector2i) -> Dictionary:
 					if cell_of(b.pos) == cell:
 						bridges[b.pos] = b  # once, however many roads share it
 				for i in line.size() - 1:
-					_mark_segment(mask, line[i] - origin, line[i + 1] - origin, ROAD_HALF, ROAD_HALF + 3.0)
+					_mark_segment(mask, line[i] - origin, line[i + 1] - origin, ROAD_HALF, ROAD_HALF + 3.0, edge)
 	for gx in range(lo.x, hi.x + 1):
 		for gz in range(lo.y, hi.y + 1):
 			var g := Vector2i(gx, gz)
@@ -1595,7 +1603,7 @@ func layout(cell: Vector2i) -> Dictionary:
 			if site.is_empty() or (site.centre - origin).abs().x > half + VILLAGE_REACH or (site.centre - origin).abs().y > half + VILLAGE_REACH:
 				continue
 			var v := village(g)
-			_mark_village(mask, v, origin)
+			_mark_village(mask, v, origin, edge)
 			near.append_array(v.houses)
 			for hs in v.houses:
 				var lp := Vector2(hs[0].x, hs[0].z) - origin
@@ -1665,13 +1673,14 @@ func layout(cell: Vector2i) -> Dictionary:
 				if cell_of(r[0]) == cell:
 					var tilt := Basis(Quaternion(Vector3.UP, _normal(r[0].x, r[0].z)))
 					rubble[r[2]].append(Transform3D((tilt * Basis(Vector3.UP, r[1])).scaled(Vector3.ONE * r[3]), r[0] - Vector3(origin.x, 0, origin.y)))
-	return {"mask": mask, "houses": houses, "lamps": lamps, "props": props, "flowers": plants, "cats": cats, "near_houses": near,
+	return {"mask": mask, "road_edge": edge, "houses": houses, "lamps": lamps, "props": props, "flowers": plants, "cats": cats, "near_houses": near,
 		"cabins": cabins, "landmarks": marks, "features": features, "rubble": rubble, "life": life.zone_layout(cell, mask),
 		"camps": camps.zone_layout(cell, mask)}
 
 
-## Marks mask vertices within `road` of segment a-b (zone-local x/z) as ROAD, within `clear` as CLEAR.
-func _mark_segment(mask: PackedByteArray, a: Vector2, b: Vector2, road_r: float, clear_r: float) -> void:
+## Marks mask vertices within `road` of segment a-b (zone-local x/z) as ROAD, within `clear` as CLEAR,
+## and lowers `edge` (if any) to their distance past the road's edge.
+func _mark_segment(mask: PackedByteArray, a: Vector2, b: Vector2, road_r: float, clear_r: float, edge := PackedFloat32Array()) -> void:
 	var n := ZONE_SIZE + 1
 	var half := ZONE_SIZE / 2
 	var x0 := maxi(floori(minf(a.x, b.x) - clear_r) + half, 0)
@@ -1683,6 +1692,8 @@ func _mark_segment(mask: PackedByteArray, a: Vector2, b: Vector2, road_r: float,
 			var p := Vector2(x - half, z - half)
 			var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
 			var i := z * n + x
+			if edge:
+				edge[i] = minf(edge[i], d - road_r)
 			if d <= road_r:
 				mask[i] = ROAD
 			elif d <= clear_r and mask[i] == FREE:
@@ -1694,7 +1705,7 @@ func _mark_segment(mask: PackedByteArray, a: Vector2, b: Vector2, road_r: float,
 ## gaps between houses, the square's furniture and the doorsteps are all open ground; noise makes it
 ## wobble, and past it a share of the vertices growing over VILLAGE_FRINGE m stays FREE (world-hashed,
 ## so neighbouring zones agree): the woods thin in instead of stopping at a wall.
-func _mark_village(mask: PackedByteArray, v: Dictionary, origin: Vector2) -> void:
+func _mark_village(mask: PackedByteArray, v: Dictionary, origin: Vector2, edge: PackedFloat32Array) -> void:
 	var c: Vector2 = v.centre
 	var floor_r := BENCH_RADIUS + 2.5 + VILLAGE_EDGE  # the bench flower clumps reach ~2.3 m past the benches
 	var rim := []  # [angle, distance] of each house's farthest roof edge from the centre, sorted by angle
@@ -1711,7 +1722,8 @@ func _mark_village(mask: PackedByteArray, v: Dictionary, origin: Vector2) -> voi
 			var i := z * n + x
 			var off := Vector2(x - half, z - half) - lc
 			var d := off.length()
-			if d <= 7.0:
+			edge[i] = minf(edge[i], d - SQUARE_R)
+			if d <= SQUARE_R:
 				mask[i] = ROAD
 				continue
 			if mask[i] != FREE or d > reach:
@@ -2022,7 +2034,10 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 			var nrm := Vector3(grid[i - 1] - grid[i + 1], 2.0 * res, grid[i - g] - grid[i + g]).normalized()
 			verts.append(Vector3(x * res - half, h, z * res - half))
 			normals.append(nrm)
-			colors.append(road_color if mask[z * res * mn + x * res] == ROAD and h > WATER_LEVEL + 0.1 else _ground_color(h, nrm.y))
+			var j := z * res * mn + x * res
+			var c := road_color if mask[j] == ROAD and h > WATER_LEVEL + 0.1 else _ground_color(h, nrm.y)  # for the map
+			c.a = 0.5 - lay.road_edge[j] / (2.0 * ROAD_FADE)  # for the terrain shader
+			colors.append(c)
 			heights.append(h)
 			min_h = minf(min_h, h)
 			var sq := z * res / COARSE_RES * LOW_SIDE + x * res / COARSE_RES
@@ -2420,10 +2435,12 @@ func leaf_tint(p: Vector3) -> Color:
 	return Color(b * (1.0 + w), b, b * (1.0 - w))
 
 
+## The ground's material away from roads, as its summer colour: for the map. seasons.TERRAIN_SHADER draws
+## the same limits, softened.
 func _ground_color(h: float, up: float) -> Color:
-	if h < WATER_LEVEL + 1.5:
+	if h < WATER_LEVEL + BEACH:
 		return ground[0]  # sand / lakebed
-	if up < 0.8:
+	if up < CLIFF:
 		return ground[1]  # steep = rock
 	if h > SNOW_LINE:
 		return ground[2]  # peaks

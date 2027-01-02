@@ -274,8 +274,8 @@ func ground_kind() -> StringName:
 	var shape: Shape3D = body.shape_owner_get_owner(body.shape_find_owner(hit.shape)).shape
 	if shape is HeightMapShape3D:
 		var y: float = hit.position.y
-		var beach: bool = y < world.WATER_LEVEL + 1.5
-		if not beach and hit.normal.y < 0.8:
+		var beach: bool = y < world.WATER_LEVEL + world.BEACH
+		if not beach and hit.normal.y < world.CLIFF:
 			return &"stone"
 		if y > world.SNOW_LINE or world.seasons.season == world.seasons.Season.WINTER:
 			return &"snow"

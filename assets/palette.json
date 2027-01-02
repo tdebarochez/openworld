@@ -35,7 +35,7 @@
   "cats": ["ginger", "soot", "ash"],
   "laundry": ["snow", "cream", "rose", "sky", "gold", "leaf_light", "terracotta"],
   "ground": {
-    "_order": "sand, rock, peak, grass, road; summer is what world.gd bakes into the terrain (the shader's keys)",
+    "_order": "sand, rock, peak, grass, road; summer is also the map's",
     "summer": ["sand", "stone", "snow", "grass", "ochre"],
     "autumn": ["sand", "stone", "snow", "#b9a75c", "#b98b55"],
     "winter": ["#e3e6ea", "stone", "snow", "snow", "#d2cbc0"],
