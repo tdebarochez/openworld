@@ -145,16 +145,18 @@ func setup() -> void:
 		+ world.flowers.map(func(f): return f.mesh)
 	for mi: MeshInstance3D in world.player.avatar.find_children("", "MeshInstance3D"):
 		meshes.append(mi.mesh)
+	var mats: Array = world.interiors.mats.values()
 	for m: Mesh in meshes:
-		for i in m.get_surface_count():
-			var mat := m.surface_get_material(i) as StandardMaterial3D
-			if mat:
-				var part := mat.resource_name.get_slice("_", mat.resource_name.get_slice_count("_") - 1)
-				var photo = Photo.part(mat.resource_name)
-				if part in SURFACES or photo:
-					surfaces.append([mat, SURFACES.get(part), mat.roughness, mat.albedo_color, photo])
-				if part in TRANSLUCENT:
-					translucent.append(mat)
+		mats.append_array(range(m.get_surface_count()).map(m.surface_get_material))
+	for any: Material in mats:
+		var mat := any as StandardMaterial3D
+		if mat:
+			var part := mat.resource_name.get_slice("_", mat.resource_name.get_slice_count("_") - 1)
+			var photo = Photo.part(mat.resource_name)
+			if part in SURFACES or photo:
+				surfaces.append([mat, SURFACES.get(part), mat.roughness, mat.albedo_color, photo])
+			if part in TRANSLUCENT:
+				translucent.append(mat)
 	# What the scripts build: photos only, no noise.
 	for m: Mesh in world.prop_meshes + [world.lamp_meshes[0], world.life.laundry_mesh, world.life.forge_mesh]:
 		for i in m.get_surface_count():
@@ -311,7 +313,7 @@ func _float_motes(wx, winter: bool) -> void:
 ## WATER_LAYER.
 func _mirror(winter: bool) -> void:
 	var cam := get_viewport().get_camera_3d()
-	var shown: bool = on.planar and cam and cam.global_position.y > world.WATER_LEVEL + 0.02 and _water_in_view(cam)
+	var shown: bool = on.planar and not world.interiors.inside and cam and cam.global_position.y > world.WATER_LEVEL + 0.02 and _water_in_view(cam)
 	mirror.render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
 	mirror_mat.set_shader_parameter("strength", (0.6 if winter else 1.0) if shown else 0.0)
 	if not shown:

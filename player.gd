@@ -11,6 +11,9 @@ const JUMP := 6.0
 const SWIM_SPEED := 4.0
 const SWIM_UP := 3.0
 const FLOAT_DEPTH := 0.3  # body centre this far under the surface → eyes 0.4 m above it
+const INDOOR_SPEED := 3.2  # m/s: a room is 6 m wide
+const INDOOR_ARM := 3.0  # m, the third-person camera's distance there
+const INDOOR_ISO := 10.0  # m of world the isometric view shows there
 const MOUSE_SENS := 0.003
 const THIRD_DIST := 5.0  # m behind the head; the spring arm pulls in when terrain or a house is in the way
 const THIRD_PITCH := -0.35  # rad, the arm's tilt at start and in flight
@@ -70,6 +73,8 @@ var mouse_free := false  # released by the pause menu (menu.gd), taken back by a
 var pitch := 0.0  # rad, nose up > 0: the glide's pitch, set with the mouse while gliding
 var glide_speed := GLIDE_SPEED  # m/s the glide flies at (dives speed it up, climbs slow it down)
 var was_gliding := false
+var indoors := false  # set_indoors()
+var _outdoors := []  # [arm length, iso size] to go back to
 var wooden := {}  # collision shapes of the things made of wood (ground_kind)
 
 
@@ -129,6 +134,30 @@ func set_view(v: View) -> void:
 	_follow()
 
 
+## In a house (interiors.gd) or out. Inside, the cameras see its room and nothing else, in the room's own
+## light; the player only bumps into the room, and the third-person camera passes through its walls, which
+## don't show from behind, but not through the furniture.
+func set_indoors(on: bool) -> void:
+	if on == indoors:
+		return
+	indoors = on
+	var inside: int = world.interiors.INSIDE
+	for cam: Camera3D in [camera, tp_cam, iso_cam]:
+		cam.cull_mask = inside if on else 0xFFFFF
+		cam.environment = world.interiors.env if on else null
+	for mi: VisualInstance3D in avatar.find_children("", "MeshInstance3D", true, false):
+		mi.layers = inside if on else 1
+	collision_mask = world.interiors.SOLID if on else 1
+	arm.collision_mask = world.interiors.FURNITURE if on else 1
+	if on:
+		_outdoors = [arm.spring_length, iso_cam.size]
+		arm.spring_length = minf(arm.spring_length, INDOOR_ARM)
+		iso_cam.size = INDOOR_ISO
+	else:
+		arm.spring_length = _outdoors[0]
+		iso_cam.size = _outdoors[1]
+
+
 func _follow() -> void:
 	iso_cam.global_position = global_position + iso_cam.basis.z * ISO_DIST
 
@@ -139,7 +168,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif view != View.FIRST and e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var k := 0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1  # wheel zooms
 		if view == View.ISO:
-			iso_cam.size = clampf(iso_cam.size * k, 20.0, 120.0)
+			iso_cam.size = clampf(iso_cam.size * k, 8.0 if indoors else 20.0, 120.0)
 		else:
 			arm.spring_length = clampf(arm.spring_length * k, 2.0, 15.0)
 	elif e is InputEventMouseMotion and move_state == &"glide" and not mouse_free:
@@ -161,7 +190,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	# Body centre below the surface = swimming (feet ~1 m under water).
 	var swimming: bool = global_position.y < world.WATER_LEVEL
-	var space := Input.is_action_pressed(&"jump")
+	var space := Input.is_action_pressed(&"jump") and not indoors  # no jumping in the houses
 	var tap := space and not space_was
 	space_was = space
 	flap_time -= delta
@@ -203,6 +232,8 @@ func _physics_process(delta: float) -> void:
 			sfx.jump()
 	var input := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
 	var speed := (SWIM_SPEED if swimming else SPEED) * (SPRINT_MULT if Input.is_action_pressed(&"sprint") else 1.0)
+	if indoors:
+		speed = INDOOR_SPEED
 	# Iso: keys follow the screen (up = away from the camera) and the player turns to face its way.
 	var iso := view == View.ISO
 	var dir := ((Basis(Vector3.UP, ISO_YAW) if iso else basis) * Vector3(input.x, 0, input.y)).normalized()
@@ -272,6 +303,9 @@ func ground_kind() -> StringName:
 		return &"grass"
 	var body: CollisionObject3D = hit.collider
 	var shape: Shape3D = body.shape_owner_get_owner(body.shape_find_owner(hit.shape)).shape
+	for kind: StringName in [&"wood", &"stone"]:  # interiors.gd's floors and steps
+		if shape.has_meta(kind):
+			return kind
 	if shape is HeightMapShape3D:
 		var y: float = hit.position.y
 		var beach: bool = y < world.WATER_LEVEL + world.BEACH
