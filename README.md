@@ -56,6 +56,8 @@ Touches par défaut. Elles se changent dans le menu pause (Échap), qui les gard
 
 Sur écran tactile, toucher l'écran fait apparaître une croix directionnelle à gauche, un bouton de saut à droite et un bouton menu en haut à droite. Ils disparaissent quelques secondes après le dernier toucher.
 
+La position de la poule et la direction de son regard sont enregistrées chaque seconde : au lancement suivant, la partie reprend au même endroit. Sur le web, c'est le navigateur qui les garde. Pour repartir du point de départ, supprimer `position.cfg` dans le dossier de données du jeu (dans l'éditeur : Projet > Ouvrir le dossier de données utilisateur).
+
 ## Lancer le jeu
 
 Il faut [Godot 4.7](https://godotengine.org).
@@ -263,6 +265,7 @@ Les modèles 3D sont produits par des scripts Blender déterministes : les relan
 | `audio.gd` | Musique et sons du joueur |
 | `map.gd` | Carte |
 | `menu.gd` | Menu pause, configuration des touches, options graphiques, réglages sauvegardés |
+| `resume.gd` | Position de la poule, enregistrée en continu et reprise au lancement |
 | `photo.gd` | Textures photo (option graphique), projetées sur chaque matière et teintées par la palette |
 | `gfx.gd` | Options graphiques : bruit, relief, rugosité, ciel HDR, ombres douces, reflets sur l'eau, lumière dans les feuilles, pollen et lucioles… |
 | `motion_blur.gd` | Flou de mouvement (ordinateur seulement) |
