@@ -362,10 +362,10 @@ func _village_life(g: Vector2i) -> Dictionary:
 		var a: Vector3 = hs[0] + rot * Vector3(x, 0, low.get_center().y - LAUNDRY_LEN / 2.0)
 		var b: Vector3 = hs[0] + rot * Vector3(x, 0, low.get_center().y + LAUNDRY_LEN / 2.0)
 		var pts := range(5).map(func(i): return Vector2(a.x, a.z).lerp(Vector2(b.x, b.z), i / 4.0))
-		if dice < LAUNDRY_SHARE and absf(world.height(a.x, a.z) - world.height(b.x, b.z)) < 0.4 \
+		if dice < LAUNDRY_SHARE and absf(world.yard(a.x, a.z, v.houses) - world.yard(b.x, b.z, v.houses)) < 0.4 \
 				and pts.all(func(p): return _free(p, v.houses, roads, taken, 0.4)):
-			a.y = world.height(a.x, a.z)
-			b.y = world.height(b.x, b.z)
+			a.y = world.yard(a.x, a.z, v.houses)
+			b.y = world.yard(b.x, b.z, v.houses)
 			laundry.append([a, b, cloths])
 			taken.append_array(pts.map(func(p): return [Vector3(p.x, 0, p.y)]))
 	var forge := []
@@ -381,7 +381,7 @@ func _village_life(g: Vector2i) -> Dictionary:
 			var pts := [Vector3.ZERO, Vector3(0.75, 0, 0), Vector3(-0.75, 0, 0), Vector3(0, 0, 1.4)].map(
 				func(o): return Vector2((p + fr * o).x, (p + fr * o).z))
 			if pts.all(func(q): return _free(q, v.houses, roads, taken, 0.15)):
-				forge = [Vector3(p.x, world.height(p.x, p.z), p.z), yaw]
+				forge = [Vector3(p.x, world.yard(p.x, p.z, v.houses), p.z), yaw]
 				break
 	var flock := {}
 	var kind := Animal.SHEEP if rng.randf() < 0.55 else Animal.COW

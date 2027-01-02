@@ -1,5 +1,6 @@
 extends CanvasLayer
-## Touch controls: a d-pad bottom left, a jump button bottom right, a menu button top right. Hidden
+## Touch controls: a d-pad bottom left, a jump button bottom right, a door button over it when one is within
+## reach, a menu button top right. Hidden
 ## until the screen is touched, they fade out HIDE_AFTER s after the last touch (never while held).
 ## TouchScreenButton presses the InputMap actions itself, so the player reads them like the keys.
 ## The first tap only shows them (an invisible TouchScreenButton ignores touches).
@@ -8,6 +9,7 @@ const HIDE_AFTER := 4.0
 const FADE := 0.4
 const PAD := 72.0  # d-pad button side, before the screen scale
 const JUMP_R := 56.0
+const DOOR_R := 42.0
 const MARGIN := 32.0
 const ALPHA := 0.55
 
@@ -15,6 +17,7 @@ var world  # world.gd
 var root := Node2D.new()  # scaled to the screen's pixel ratio (a phone's canvas has 2-3 px per CSS px)
 var pad := Node2D.new()
 var jump: TouchScreenButton
+var door: TouchScreenButton
 var menu_button: TouchScreenButton
 var buttons: Array[TouchScreenButton] = []
 var idle := 0.0  # s since the last touch
@@ -44,6 +47,13 @@ func _ready() -> void:
 	jump.add_child(_poly(_circle(JUMP_R), cream))
 	jump.add_child(_poly(PackedVector2Array([Vector2(0, -22), Vector2(20, 12), Vector2(-20, 12)]), ink))
 	root.add_child(jump)
+	door = _button(&"interact", CircleShape2D.new())
+	door.shape.radius = DOOR_R
+	door.add_child(_poly(_circle(DOOR_R), cream))
+	door.add_child(_poly(_rect(26, 42), ink))
+	door.add_child(_poly(_rect(5, 5, Vector2(7, 2)), cream))
+	door.visible = false
+	root.add_child(door)
 	menu_button = _button(&"", RectangleShape2D.new())
 	menu_button.shape.size = Vector2(56, 56)
 	menu_button.add_child(_poly(_rect(56), cream))
@@ -90,6 +100,7 @@ func _layout() -> void:
 	root.scale = Vector2(k, k)
 	pad.position = Vector2(MARGIN + PAD * 1.5, size.y - MARGIN - PAD * 1.5)
 	jump.position = Vector2(size.x - MARGIN - JUMP_R * 1.4, size.y - MARGIN - JUMP_R * 1.4)
+	door.position = jump.position - Vector2(0, JUMP_R + DOOR_R + 24)
 	menu_button.position = Vector2(size.x - MARGIN - 28, MARGIN + 28)
 
 
@@ -101,6 +112,8 @@ func _input(e: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	door.visible = world.interiors.target != null
+	jump.visible = not world.player.indoors
 	if not root.visible or buttons.any(func(b): return b.is_pressed()):
 		return
 	idle += delta

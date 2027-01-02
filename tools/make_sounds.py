@@ -755,6 +755,45 @@ def campfire():
 
 
 # --- weather and wind: stereo "beds" (bed.gd), faded in and out so that two copies overlap seamlessly ----
+def creak(rng, n, lo, hi, amp):
+    """A dry hinge: stick and slip, a train of clicks whose rate wanders between `lo` and `hi` per second,
+    ringing in the wood."""
+    t = np.arange(n) / FX_RATE
+    rate = np.interp(t, np.linspace(0, t[-1], 7), rng.uniform(lo, hi, 7))
+    phase = np.cumsum(rate) / FX_RATE
+    clicks = np.diff(np.floor(phase), prepend=0.0) * rng.uniform(0.5, 1.0, n)
+    ring = np.arange(int(0.03 * FX_RATE)) / FX_RATE
+    body = sum(a * np.sin(2 * np.pi * f * ring) * np.exp(-ring / d)
+               for f, a, d in ((430, 0.7, 0.008), (980, 1.0, 0.006), (1720, 0.6, 0.004), (2900, 0.3, 0.003)))
+    return np.convolve(clicks, body)[:n] * np.sin(np.pi * np.minimum(t / t[-1], 1.0)) ** 0.6 * amp
+
+
+def knock(rng, n, at, freqs, decay):
+    """Wood against wood at `at` s."""
+    t = np.arange(n) / FX_RATE - at
+    on = t >= 0
+    thud = sum(np.sin(2 * np.pi * f * t) / (1 + i) * np.exp(-np.maximum(t, 0) / (decay / (1 + 0.5 * i))) for i, f in enumerate(freqs))
+    return on * (thud + 0.5 * rng.normal(0, 1, n) * np.exp(-np.maximum(t, 0) / 0.004))
+
+
+def door_open():
+    """The latch lifts, then the hinges creak."""
+    rng = np.random.default_rng(2301)
+    n = int(0.95 * FX_RATE)
+    x = knock(rng, n, 0.01, (900, 2100, 3400), 0.02) * 0.6
+    x[int(0.1 * FX_RATE):] += creak(rng, n - int(0.1 * FX_RATE), 45, 110, 0.8)
+    return x
+
+
+def door_close():
+    """A shorter creak, then the leaf meets its frame and the latch falls."""
+    rng = np.random.default_rng(2302)
+    n = int(1.1 * FX_RATE)
+    x = knock(rng, n, 0.66, (82, 147, 260, 410), 0.09) * 1.6 + knock(rng, n, 0.74, (1100, 2600), 0.015) * 0.5
+    x[:int(0.62 * FX_RATE)] += creak(rng, int(0.62 * FX_RATE), 60, 130, 0.5)
+    return x * np.minimum(np.arange(n)[::-1] / (0.05 * FX_RATE), 1.0)
+
+
 def bed(x, fade):
     """Equal-power fades at both ends: the next copy starts `fade` s before this one stops."""
     t = secs(x.shape[-1] / FX_RATE)[:x.shape[-1]]
@@ -881,6 +920,8 @@ def main():
     for name, fn, db in BEDS:
         write(f"{name}.wav", level(fn(), db, True), rate=FX_RATE)
     write("bell.wav", bell(), 0.8)
+    for name, fn in [("door_open", door_open), ("door_close", door_close)]:
+        write(f"{name}.wav", level(fn(), -19.0), rate=FX_RATE)
 
 
 # Levels in dB(A), see level(): the loudest 0.1 s of a one-shot, the whole of a loop.

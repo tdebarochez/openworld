@@ -35,6 +35,10 @@ WALL, ROOF, WOOD, GLASS, STONE = range(5)
 Z = Vector((0, 0, 1))
 PLINTH = 0.3  # default top of the stone plinth
 LOG = 0.34  # height of a wall log
+# tools/make_interiors.py builds the same houses with their front door open: it sets LEAF to a material slot
+# of its own (the leaf moves) and WINDOWS to a list. As they are, the door is a part of the wooden surface.
+LEAF = WOOD
+WINDOWS = None  # [sill centre, way out, width, height] of every window, as built (before turn())
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "palette.json")) as f:
     PALETTE = json.load(f)["colours"]
 
@@ -162,6 +166,25 @@ def sides(x0, x1, y0, y1):
             Wall((x1, y1, 0), -X, Y, x1 - x0), Wall((x0, y1, 0), -Y, -X, y1 - y0)]
 
 
+def doorway(bm, w, top):
+    """Cuts an opening in the front of the block behind facade `w`, down to its foot: under the line
+    `top` of (s, z) points, left to right (a lintel, or the arch)."""
+    for f in bm.faces:
+        at = [((v.co - w.o).dot(w.along), v.co.z, (v.co - w.o).dot(w.out)) for v in f.verts]
+        s0, s1, z0, z1 = (fn(p[i] for p in at) for i in (0, 1) for fn in (min, max))
+        if all(abs(p[2]) < 1e-4 for p in at) and s0 < top[0][0] and s1 > top[-1][0] and z0 < top[0][1] and z1 > max(z for _, z in top):
+            break
+    else:
+        raise ValueError("no wall to cut")
+    mat = f.material_index
+    bmesh.ops.delete(bm, geom=[f], context="FACES_ONLY")
+    around = [[(s0, z0), (top[0][0], z0), (top[0][0], z1), (s0, z1)],
+              [(top[-1][0], z0), (s1, z0), (s1, z1), (top[-1][0], z1)]]
+    around += [[a, b, (b[0], z1), (a[0], z1)] for a, b in zip(top, top[1:])]
+    for quad in around:
+        bm.faces.new([bm.verts.new(w.at(*p)) for p in quad]).material_index = mat
+
+
 # --- Building parts -------------------------------------------------------------------------------
 
 def plinth(bm, x0, x1, y0, y1, top=PLINTH):
@@ -204,6 +227,8 @@ def chimney(bm, x, y, z0, z1, cap=ROOF):
 def leaded_window(bm, w, s, z, width, height, stone_frame=False, bar=WOOD):
     """Small medieval window centred at s, sill at z: dark glass behind a mullion and a transom; on
     stone or rendered walls, a stone sill, lintel and jambs around it."""
+    if WINDOWS is not None:
+        WINDOWS.append((w.at(s, z), w.out, width, height))
     w.box(bm, s - width / 2, s + width / 2, z, z + height, -0.1, 0.02, GLASS)
     t = 0.03 if bar == WOOD else 0.05
     w.box(bm, s - t, s + t, z, z + height, 0, 0.05, bar)
@@ -220,6 +245,8 @@ def leaded_window(bm, w, s, z, width, height, stone_frame=False, bar=WOOD):
 def chalet_window(bm, w, s, z, width, height, shutters=True, sill=True, shutter_e=0.1):
     """Window (or glazed door) centred at s from height z: wooden lintel, mullion (and a transom on
     doors), flower-box sill and open shutters either side, `shutter_e` out (on the logs' ridges)."""
+    if WINDOWS is not None:
+        WINDOWS.append((w.at(s, z), w.out, width, height))
     w.box(bm, s - width / 2, s + width / 2, z, z + height, -0.1, 0.02, GLASS)
     w.box(bm, s - width / 2 - 0.08, s + width / 2 + 0.08, z + height, z + height + 0.12, 0, 0.14, WOOD)
     if sill:
@@ -242,9 +269,11 @@ def arched_door(bm, w, s, width, height, z=PLINTH):
 
     def arc(rr, i):
         return s + rr * cos(pi * i / n), zs + rr * sin(pi * i / n)
-    w.prism(bm, [(s - r, z), (s + r, z)] + [arc(r, i) for i in range(n + 1)], -0.06, 0.02, WOOD)
+    if LEAF != WOOD:
+        doorway(bm, w, [arc(r, i) for i in range(n, -1, -1)])
+    w.prism(bm, [(s - r, z), (s + r, z)] + [arc(r, i) for i in range(n + 1)], -0.06, 0.02, LEAF)
     for zz in (z + 0.45, zs - 0.15):  # iron-strapped battens
-        w.box(bm, s - r, s + r, zz - 0.05, zz + 0.05, 0, 0.05, WOOD)
+        w.box(bm, s - r, s + r, zz - 0.05, zz + 0.05, 0, 0.05, LEAF)
     for i in range(n):
         w.prism(bm, [arc(r, i), arc(r + 0.32, i), arc(r + 0.32, i + 1), arc(r, i + 1)],
                 0, 0.12 if i == n // 2 else 0.06 + 0.03 * (i % 2), STONE)
@@ -258,13 +287,16 @@ def arched_door(bm, w, s, width, height, z=PLINTH):
 
 def plank_door(bm, w, s, width, height, z):
     """Rectangular plank door in a wooden frame, braced with a Z of battens."""
-    w.box(bm, s - width / 2, s + width / 2, z, z + height, -0.06, 0.03, WOOD)
+    leaf = LEAF if z < 1.5 else WOOD  # not a hay loft's
+    if leaf != WOOD:
+        doorway(bm, w, [(s - width / 2, z + height), (s + width / 2, z + height)])
+    w.box(bm, s - width / 2, s + width / 2, z, z + height, -0.06, 0.03, leaf)
     w.box(bm, s - width / 2 - 0.1, s + width / 2 + 0.1, z + height, z + height + 0.14, 0, 0.14, WOOD)
     for j in (s - width / 2 - 0.1, s + width / 2):
         w.box(bm, j, j + 0.1, z, z + height, 0, 0.12, WOOD)
     for zz in (z + 0.3, z + height - 0.3):
-        w.box(bm, s - width / 2, s + width / 2, zz - 0.06, zz + 0.06, 0, 0.06, WOOD)
-    w.beam(bm, s - width / 2 + 0.08, z + 0.36, s + width / 2 - 0.08, z + height - 0.36, 0.1, 0, 0.055, WOOD)
+        w.box(bm, s - width / 2, s + width / 2, zz - 0.06, zz + 0.06, 0, 0.06, leaf)
+    w.beam(bm, s - width / 2 + 0.08, z + 0.36, s + width / 2 - 0.08, z + height - 0.36, 0.1, 0, 0.055, leaf)
 
 
 def quoins(bm, walls, z0, z1, size=0.4):
@@ -508,7 +540,7 @@ def manor(bm):
     quoins(bm, ws, h0 + 0.12, h1)
     for wall in ws:  # string course between the floors
         wall.box(bm, -0.08, wall.length + 0.08, h0 - 0.04, h0 + 0.14, 0, 0.1, STONE)
-    arched_door(bm, ws[0], 3.2, 1.3, 2.45)
+    arched_door(bm, ws[0], 3.2, 1.3, 2.2)
     for s in (1.2, 5.8):
         leaded_window(bm, ws[0], s, 1.0, 1.0, 1.15, True, STONE)
     for s in (1.2, 3.2, 5.8):
@@ -654,19 +686,23 @@ def mazot(bm):
     turn(bm, -pi / 2)
 
 
-def build(name, fn, palette):
-    bm = bmesh.new()
-    fn(bm)
-    assert {f.material_index for f in bm.faces} == set(range(5)), name + ": empty material slot"
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    # Face order out of bmesh ops varies between runs and the exporter keeps it as triangle order:
-    # triangulate and sort by position so the files come out byte-identical.
+def sort_faces(bm):
+    """Face order out of bmesh ops varies between runs and the exporter keeps it as triangle order:
+    triangulates and sorts by position so the files come out byte-identical."""
     bmesh.ops.triangulate(bm, faces=bm.faces, quad_method="FIXED", ngon_method="EAR_CLIP")
     rank = {f: i for i, f in enumerate(sorted(
         bm.faces, key=lambda f: (f.material_index, *(round(c, 5) for v in f.verts for c in v.co))))}
     bm.faces.sort(key=rank.__getitem__)
     for f in bm.faces:
         f.smooth = False
+
+
+def build(name, fn, palette):
+    bm = bmesh.new()
+    fn(bm)
+    assert {f.material_index for f in bm.faces} == set(range(5)), name + ": empty material slot"
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    sort_faces(bm)
     bake_shade(bm, 2.5, strength=0.5, base=0.85)  # reach: under the eaves and balconies
     grain(bm)
     mesh = bpy.data.meshes.new(name)

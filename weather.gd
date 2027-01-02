@@ -179,7 +179,7 @@ func _precipitate() -> void:
 		rain_fx.amount = drops
 	# The iso camera is 100 m away: thicker streaks, or they fall between the pixels.
 	rain_fx.mesh.size = Vector2(0.12, 1.2) if world.player.view == world.player.View.ISO else Vector2(0.02, 0.6)
-	var heard := 0.0 if winter() else rain  # snow falls without a sound
+	var heard := 0.0 if winter() else rain * (0.35 if world.interiors.inside else 1.0)  # muffled indoors; snow falls without a sound
 	drizzle.want = smoothstep(0.05, 0.45, heard)
 	downpour.want = smoothstep(0.35, 1.0, heard)
 	for pair in [[snow, falling and winter()], [rain_fx, falling and not winter()]]:

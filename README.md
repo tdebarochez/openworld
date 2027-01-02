@@ -18,6 +18,7 @@ Le monde se génère au fil des déplacements : prairies, forêts, rivières, la
 - **Les villages** : chacun a un nom et une particularité (puits, fontaine ou marché). On y trouve :
   - des maisons médiévales et des chalets, des lampadaires, des bancs et des bacs à fleurs ;
   - des chats sur les bancs ;
+  - des maisons où l'on entre : la porte s'ouvre avec E, le rez-de-chaussée est meublé, éclairé par ses lustres, son feu et ses fenêtres. L'intérieur n'existe que tant que la porte est ouverte ou que la poule est dedans ; une fois dedans, l'extérieur n'est plus dessiné, et un halo (clair le jour, sombre la nuit) tient lieu de porte ouverte. Les portes se referment seules quand on s'éloigne (`interiors.gd`, `tools/make_interiors.py`) ;
   - de la fumée aux cheminées, des fenêtres qui s'allument le soir et du linge qui sèche ;
   - des forges, et des moutons et des vaches dans les prés autour.
 - **Les repères** : tours en ruine, moulins à vent, ponts de pierre, chapelles et menhirs. Des cabanes de pêcheur bordent les lacs ; seuls les lacs plus grands qu'une zone (16 384 m²) ont un ponton, jamais les rivières.
@@ -39,7 +40,8 @@ Touches par défaut. Elles se changent dans le menu pause (Échap), qui les gard
 |---|---|
 | ZQSD / WASD | Se déplacer (touches physiques, donc ZQSD sur un clavier AZERTY) |
 | Maj | Courir |
-| Espace | Sauter. En l'air : battre des ailes, jusqu'à 3 fois. Dans l'eau : remonter |
+| E | Ouvrir ou fermer la porte d'une maison, tout près d'elle |
+| Espace | Sauter (sauf dans les maisons). En l'air : battre des ailes, jusqu'à 3 fois. Dans l'eau : remonter |
 | (automatique) | En chute, dès qu'on ne bat plus des ailes, on plane. Commandes inversées comme un manche d'avion : souris vers le bas, cabrer (on remonte en perdant de la vitesse, jusqu'au décrochage) ; vers le haut, piquer (on accélère en perdant de l'altitude) |
 | Souris | Regarder autour de soi |
 | C | Changer de vue : première personne, troisième personne, isométrique |
@@ -184,10 +186,10 @@ La CI ne la lance pas non plus.
 | Données du jeu (`index.pck`) | Mesuré | Budget |
 |---|---|---|
 | Textures | 2,67 Mo | 28 Mo |
-| Sons | 6,99 Mo | 12 Mo |
-| Modèles | 3,66 Mo | 9 Mo |
-| Code et reste | 0,35 Mo | 1 Mo |
-| **Total** | **13,66 Mo** | **50 Mo** |
+| Sons | 7,03 Mo | 12 Mo |
+| Modèles | 5,35 Mo | 9 Mo |
+| Code et reste | 0,39 Mo | 1 Mo |
+| **Total** | **15,44 Mo** | **50 Mo** |
 
 S'y ajoute, hors budget, le moteur Godot (`index.wasm`), dont le poids ne dépend que de la version de Godot : 39,5 Mo, 10,1 Mo une fois compressé.
 

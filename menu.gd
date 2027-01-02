@@ -8,6 +8,7 @@ extends CanvasLayer
 const ACTIONS := [  # [action, label], in the order listed
 	[&"move_forward", "Avancer"], [&"move_back", "Reculer"], [&"move_left", "Aller à gauche"],
 	[&"move_right", "Aller à droite"], [&"jump", "Sauter, battre des ailes, remonter"], [&"sprint", "Courir"],
+	[&"interact", "Ouvrir ou fermer une porte"],
 	[&"camera", "Changer de vue"], [&"map", "Carte"], [&"season_1", "Été"], [&"season_2", "Automne"],
 	[&"season_3", "Hiver"], [&"season_4", "Printemps"], [&"time_forward", "Avancer l'heure"],
 	[&"time_back", "Reculer l'heure"], [&"density", "Objets (Maj : moins)"],

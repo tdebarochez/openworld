@@ -353,6 +353,7 @@ var cat_meshes: Array[ArrayMesh] = []  # per CatPose; surface 0 = coat (cat_mat)
 var cat_mat := ShaderMaterial.new()
 var cat_coats: Array = seasons.colours(seasons.palette.cats)
 var life := preload("res://life.gd").new()  # smoke, lit windows, laundry, forges, flocks
+var interiors := preload("res://interiors.gd").new()  # doors and rooms of the houses
 var camps := preload("res://campfires.gd").new()  # campfires in the woods, far from the villages
 # Memoised village sites / villages / roads (pure functions of the seed), shared by worker threads.
 var _sites := {}
@@ -380,6 +381,7 @@ const VEIL_MAX_WAIT := 10.0  # s: fades anyway if the view is still filling by t
 
 
 func _init() -> void:
+	interiors.world = self
 	noise.seed = 1337
 	noise.frequency = 0.004
 	noise.fractal_octaves = 5
@@ -558,6 +560,7 @@ func _ready() -> void:
 	# Feet (1 m below the centre) 0.1 m up: landed within AIR_GRACE; from higher the hen glides off.
 	player.position = Vector3(0, maxf(height(0, 0), WATER_LEVEL) + 1.1, 0)
 	seasons.setup()
+	interiors.setup()
 	gfx.world = self
 	gfx.setup()
 	daynight = preload("res://daynight.gd").new()
@@ -589,6 +592,7 @@ func _ready() -> void:
 	fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	layer.add_child(fps)
 	add_child(layer)
+	add_child(interiors)
 	menu.world = self
 	add_child(menu)  # Escape: pause menu (keys, licences, overlay); after the hud: loads its visibility
 	touch.world = self
@@ -944,7 +948,7 @@ func _village(g: Vector2i) -> Dictionary:
 	for p in spots:
 		if not _near_line(p, roads, ROAD_HALF + 1.0) and height(p.x, p.y) > WATER_LEVEL + 0.5 and not in_house(p, houses):
 			var to_square := c - p
-			lamps.append([Vector3(p.x, height(p.x, p.y), p.y), atan2(-to_square.y, to_square.x)])
+			lamps.append([Vector3(p.x, yard(p.x, p.y, houses), p.y), atan2(-to_square.y, to_square.x)])
 	# Benches between the square's lamps, facing its centre, each with a flower clump behind; a planter
 	# against each house's front wall at both corners (doors sit nearer the middle). Nothing on a road,
 	# in a house or against a lamp. Every value is drawn even for rejected spots.
@@ -956,7 +960,7 @@ func _village(g: Vector2i) -> Dictionary:
 		var kind := rng.randi() % 2  # BENCH or PLAIN_BENCH
 		var p := c + Vector2.from_angle(a) * BENCH_RADIUS
 		if not _near_line(p, roads, ROAD_HALF + 1.0) and not in_house(p, houses, 1.0) and _far_from(p, lamps + props, 1.5):
-			props.append([Vector3(p.x, height(p.x, p.y), p.y), atan2(c.x - p.x, c.y - p.y), kind])
+			props.append([Vector3(p.x, yard(p.x, p.y, houses), p.y), atan2(c.x - p.x, c.y - p.y), kind])
 		var pair := [fk[0], fk[rng.randi_range(1, fk.size() - 1)]]
 		for j in 7:  # a ring of six round a seventh
 			var q := c + Vector2.from_angle(a) * (BENCH_RADIUS + 1.8)
@@ -964,7 +968,7 @@ func _village(g: Vector2i) -> Dictionary:
 			var yaw := rng.randf() * TAU
 			var s := rng.randf_range(0.8, 1.15)
 			if not _near_line(q, roads, ROAD_HALF + 0.5) and not in_house(q, houses, 0.2) and _far_from(q, lamps + props, 1.0):
-				plants.append([Vector3(q.x, height(q.x, q.y), q.y), yaw, pair[j % 2], s])
+				plants.append([Vector3(q.x, yard(q.x, q.y, houses), q.y), yaw, pair[j % 2], s])
 	for hs in houses:
 		var pair := [fk[rng.randi_range(1, fk.size() - 1)], fk[0]]  # back row, front row (tulips)
 		var size: Vector3 = house_shapes[hs[2]].size
@@ -976,7 +980,7 @@ func _village(g: Vector2i) -> Dictionary:
 			var lp := Vector3(hc.x + side * (size.x / 2.0 - 0.8), 0, house_low[hs[2]].end.y + 0.45)
 			var w: Vector3 = hs[0] + rot * lp
 			var p := Vector2(w.x, w.z)
-			var top := height(p.x, p.y) + PLANTER_TOP
+			var top := yard(p.x, p.y, houses) + PLANTER_TOP
 			var bed := []
 			for j in 8:  # two rows of four
 				var l: Vector3 = hs[0] + rot * (lp + Vector3((j % 4 - 1.5) * 0.3 + rng.randfn(0, 0.03), 0, (j / 4 - 0.5) * 0.28))
@@ -1064,6 +1068,11 @@ func _memo(table: Dictionary, key: Variant, fn: Callable) -> Variant:
 	table[key] = v
 	_memo_lock.unlock()
 	return v
+
+
+## height() as the village's `houses` have it: the ground is levelled under them and at their doors.
+func yard(x: float, z: float, houses: Array) -> float:
+	return interiors.levelled(height(x, z), Vector2(x, z), houses)
 
 
 ## True when world x/z point `p` is within `margin` of one of `houses` ([position, yaw, kind]) or of
@@ -1910,7 +1919,7 @@ func set_lamps(on: bool) -> void:
 	lamps_on = on
 	lamp_glass.emission_energy_multiplier = 3.0 if on else 0.0
 	for light in get_tree().get_nodes_in_group("lamp_light"):
-		light.visible = on
+		light.visible = on and not interiors.inside
 
 
 func set_lamp_fade(on: bool) -> void:
@@ -2026,6 +2035,11 @@ func _build_zone(cell: Vector2i, detail := Detail.FULL) -> Dictionary:
 	for z in g:
 		for x in g:
 			grid[z * g + x] = height(origin.x + (x - 1) * res - half, origin.y + (z - 1) * res - half)
+	for hs in lay.near_houses if res == 1 else []:  # the yards of the houses, edges included: neighbours agree
+		var c := Vector2i(((Vector2(hs[0].x, hs[0].z) - origin) + Vector2.ONE * (half + 1)).round())
+		for z in range(maxi(c.y - 15, 0), mini(c.y + 16, g)):
+			for x in range(maxi(c.x - 15, 0), mini(c.x + 16, g)):
+				grid[z * g + x] = interiors.levelled(grid[z * g + x], origin + Vector2(x - 1 - half, z - 1 - half), [hs])
 	var mn := ZONE_SIZE + 1  # the layout mask is always 1 m
 	for z in n:
 		for x in n:
@@ -2182,16 +2196,23 @@ func _attach_zone(d: Dictionary) -> void:
 				body.add_child(rcs)
 
 	var all_houses: Array = d.houses
+	var doors := {}  # interiors.key() -> [MultiMesh, instance, its transform, its collision]: what an open house hides
 	for kind in all_houses.size():
 		var list: Array[Transform3D] = all_houses[kind]
 		if list.is_empty():
 			continue
-		zone.add_child(_multimesh(house_meshes[kind], list, PackedColorArray(), life.house_dice(zone.position, list)))
-		for t in list if body else []:
-			var hcs := CollisionShape3D.new()
-			hcs.shape = house_shapes[kind]
-			hcs.transform = t * Transform3D(Basis(), house_centres[kind])
-			body.add_child(hcs)
+		var hmm := _multimesh(house_meshes[kind], list, PackedColorArray(), life.house_dice(zone.position, list))
+		zone.add_child(hmm)
+		for i in list.size():
+			var hcs: CollisionShape3D = null
+			if body:
+				hcs = CollisionShape3D.new()
+				hcs.shape = house_shapes[kind]
+				hcs.transform = list[i] * Transform3D(Basis(), house_centres[kind])
+				body.add_child(hcs)
+				interiors.add_steps(body, list[i], kind)
+			doors[interiors.key(zone.position + list[i].origin)] = [hmm.multimesh, i, list[i], hcs]
+	zone.set_meta(&"houses", doors)
 	life.attach(zone, d, body)  # chimney smoke; laundry, forges and flocks in full zones
 	camps.attach(zone, d, body)  # flames and smoke; the camp, its collision and light in full zones
 
@@ -2246,7 +2267,7 @@ func _attach_zone(d: Dictionary) -> void:
 			light.distance_fade_begin = 80.0
 			light.distance_fade_length = 20.0
 			light.distance_fade_shadow = LAMP_SHADOW_DIST
-			light.visible = lamps_on
+			light.visible = lamps_on and not interiors.inside
 			light.add_to_group("lamp_light")
 			zone.add_child(light)
 			var lcs := CollisionShape3D.new()
@@ -2297,6 +2318,7 @@ func _attach_zone(d: Dictionary) -> void:
 	zones[cell] = zone
 	_plant_trees(cell)
 	add_child(zone)
+	interiors.zone_attached(cell)
 
 
 ## O: more or fewer trees, rocks and flowers. Loaded zones are rebuilt in the background, nearest first.
